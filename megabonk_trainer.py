@@ -56,6 +56,7 @@ import time
 # ----------------------------------------------------------------------------
 # Offsets: single source of truth lives in megabonk_offsets.py
 # ----------------------------------------------------------------------------
+from megabonk_profiles import PROFILES
 from megabonk_offsets import (
     GAME_EXE,
     SLOT_PLAYER_MOVEMENT,
@@ -159,7 +160,10 @@ class PROCESSENTRY32W(ctypes.Structure):
                 ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260)]
 
 
-def find_game_pid():
+def find_game_pid(exe_name=None, supported_only=True):
+    """Find a running Megabonk process.  With supported_only (default) only a process whose
+    executable is one of the known profiles is returned (so an unknown/newer build is ignored)."""
+    names = [exe_name] if exe_name else [p["exe"] for p in PROFILES.values()]
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)
     if snap in (0, -1, ctypes.c_void_p(-1).value):
         return None
@@ -168,12 +172,19 @@ def find_game_pid():
         entry.dwSize = ctypes.sizeof(entry)
         ok = k32.Process32FirstW(snap, ctypes.byref(entry))
         while ok:
-            if entry.szExeFile.lower() == GAME_EXE.lower():
+            if entry.szExeFile.lower() in [n.lower() for n in names]:
                 return entry.th32ProcessID
             ok = k32.Process32NextW(snap, ctypes.byref(entry))
     finally:
         k32.CloseHandle(snap)
     return None
+
+
+def attach_profile(pid, require_supported=True):
+    """Return (profile_key, profile_dict, exe_path).  Raises RuntimeError with a clear message when
+    the running build is not one the trainer has verified offsets for."""
+    import megabonk_profiles
+    return megabonk_profiles.identify(pid, require_supported=require_supported)
 
 
 class Game:
@@ -1168,19 +1179,28 @@ def main():
     ap.add_argument("--no-hotkeys", action="store_true", help="disable global hotkeys")
     ap.add_argument("--diag", action="store_true", help="print live state and exit")
     ap.add_argument("--seconds", type=float, default=0, help="auto-exit after N seconds (0 = run until Ctrl+C/F10)")
+    ap.add_argument("--game", choices=[p["exe"] for p in PROFILES.values()], default=None,
+                    help="target executable name (default: any supported build that is running)")
     args = ap.parse_args()
 
-    pid = find_game_pid()
+    pid = find_game_pid(exe_name=args.game)
     if not pid:
         if args.diag:
-            print("Megabonk Demo.exe is not running.")
+            print(f"{args.game or 'Megabonk'} is not running (supported: " +
+                  ", ".join(p["exe"] for p in PROFILES.values()) + ").")
             return 1
-        print("Waiting for Megabonk Demo.exe ...")
+        print(f"Waiting for {args.game or 'Megabonk (supported build)'} ...")
         while not pid:
             time.sleep(1.0)
-            pid = find_game_pid()
+            pid = find_game_pid(exe_name=args.game)
+    try:
+        prof_key, prof, ga_path = attach_profile(pid, require_supported=True)
+    except RuntimeError as e:
+        print("REFUSING TO ATTACH:")
+        print(e)
+        return 2
     game = Game(pid)
-    print(f"Attached to {GAME_EXE} pid={pid}, GameAssembly base={game.ga_base:#x}")
+    print(f"Attached to {prof['label']} (profile {prof_key}) pid={pid}, GameAssembly base={game.ga_base:#x}")
 
     if args.diag:
         try:
