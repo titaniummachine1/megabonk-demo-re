@@ -372,7 +372,7 @@ class Game:
 class Trainer:
     def __init__(self, game, god_mode=True, speed=2.0, hotkeys=True, interact=100.0,
                  pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True, no_upload=True,
-                 profile_key=None):
+                 profile_key=None, persist_guard=True):
         self.g = game
         self.god_mode = god_mode
         self.speed = max(1.0, float(speed))
@@ -380,6 +380,7 @@ class Trainer:
         self.pickup = max(0.0, float(pickup))
         self.skip_chests = bool(skip_chests)
         self.no_upload = bool(no_upload)     # kill-switch: block uploads + anti-snitch
+        self.persist_guard = bool(persist_guard)  # keep guard patches after trainer exit (until game restart)
         self.hotkeys = hotkeys
         self.profile_key = profile_key or getattr(game, "profile_key", None)
         self.exe_dir = getattr(game, "exe_dir", None)
@@ -989,7 +990,14 @@ class Trainer:
         self.unpatch_damage()
         self.unpatch_pickup()
         self.unpatch_chests()
-        self.unpatch_no_upload()
+        if self.no_upload and self.guard is not None and self.guard.active and self.persist_guard:
+            # Leave the anti-snitch / upload kill-switch patches in place for the rest of this
+            # game process, even after the trainer exits.  Cheat patches above are restored.
+            print("[guard] leaving upload/anti-snitch patches active after trainer exit "
+                  "(persists until game restart; use --restore-guard to undo on exit)")
+            self.upload_blocked = True
+        else:
+            self.unpatch_no_upload()
         # restore original movement values
         if self.mv_addr and self.mv_base is not None and self.g.u64(self.mv_addr) == self.pmv_klass:
             for off, v in zip((PMV_MOVE_SPEED, PMV_MAX_RUN_SPEED, PMV_SLIDE_FORCE), self.mv_base):
@@ -1106,7 +1114,7 @@ def _run_gui(trainer, pid, game, args):
                     ng.exe_dir = os.path.dirname(nga_path)
                     nt = Trainer(ng, god_mode=tr.god_mode, speed=tr.speed, hotkeys=tr.hotkeys,
                                  interact=tr.interact, pickup=tr.pickup, skip_chests=tr.skip_chests,
-                                 no_upload=tr.no_upload, profile_key=nkey)
+                                 no_upload=tr.no_upload, profile_key=nkey, persist_guard=tr.persist_guard)
                     holder["trainer"] = nt
                     holder["game"] = ng
                     holder["pid"] = cur_pid
@@ -1356,8 +1364,12 @@ def main():
                     help="target executable name (default: any supported build that is running)")
     ap.add_argument("--allow-upload", action="store_true",
                     help="do NOT block leaderboard uploads (default: uploads are BLOCKED while attached)")
+    ap.add_argument("--restore-guard", action="store_true",
+                    help="restore the upload/anti-snitch patches on trainer exit (default: they stay "
+                         "patched for the rest of the game process)")
     args = ap.parse_args()
     no_upload = not args.allow_upload
+    persist_guard = not args.restore_guard
 
     pid = find_game_pid(exe_name=args.game)
     if not pid:
@@ -1391,7 +1403,8 @@ def main():
     try:
         trainer = Trainer(game, god_mode=not args.no_health, speed=args.speed,
                           hotkeys=not args.no_hotkeys, interact=args.interact, pickup=args.pickup,
-                          skip_chests=not args.no_skip_chests, no_upload=no_upload, profile_key=prof_key)
+                          skip_chests=not args.no_skip_chests, no_upload=no_upload, profile_key=prof_key,
+                          persist_guard=persist_guard)
     except RuntimeError as e:
         print("REFUSING TO ATTACH:")
         print(e)

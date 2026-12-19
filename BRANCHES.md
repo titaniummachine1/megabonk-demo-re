@@ -8,7 +8,7 @@ not know (see `megabonk_profiles.py`).
 | Branch  | Game build | Executable | GameAssembly.dll SHA-256 | Status |
 |---------|------------|------------|--------------------------|--------|
 | `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | verified offsets, tested live |
-| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run |
+| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run; native ImGui overlay (native/overlay_full.cpp) verified live in-run (menu render, all cheats, F11 unload/restore, persistent guard) |
 | `main`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | frozen mirror of the original demo release |
 
 ## How the trainer decides
@@ -48,7 +48,34 @@ chest vtable `K+0x1a8` `CanInteract 0x452bd0` -> `CanAfford 0x452b00` (cave `0x3
   mod folders never flags the session ("Not legit, skipping weekly global lb" / sus score).
 * If the guard cannot be installed on a known profile, the trainer **refuses to attach**
   (`exit 2`) unless `--allow-upload` is passed explicitly. In the menu F9 / the checkbox toggles
-  it, and `Quit & Restore` puts every original byte back.
+  it.
+* **Persistent after trainer exit (default):** upload kill-switch + `Sus` anti-snitch patches stay
+  in place for the rest of the game process, so unloading the trainer (even while dying) does not
+  re-enable uploads or `Sus` checks. Cheat patches (god mode/speed/pickup/chests/interact) still
+  restore normally. Pass `--restore-guard` to opt back into restoring the guard on exit; restarting
+  the game always clears all memory patches.
+* Note: once patches have been left persistent in a process, re-attaching can no longer recover
+  the original bytes for that process (they are already patched) - restart the game to fully reset.
+
+## Native full 1.0.69 overlay (in-game ImGui menu)
+
+`native/overlay_full.cpp` + `native/megabonk_offsets_full.h` implement the full-version trainer as
+a native D3D11 / Dear ImGui overlay inside the game (no Tkinter window). Build and inject offline:
+
+```
+powershell -ExecutionPolicy Bypass -File native\build_full.ps1      # -> native/megabonk_overlay_full.dll
+python native\inject.py native\megabonk_overlay_full.dll            # attach to running Megabonk.exe
+```
+
+- `INSERT` show/hide menu, `F11` unload (or `python native\inject.py --unload`).
+- `F1` god mode, `F2`/`F3`/`F4` speed +/-0.5 / reset, `F5` rescan, `F6` interact x100/off,
+  `F7` pickup radius 500/off, `F8` skip unaffordable chests.
+- Safety guard is installed first (fail-closed) and stays active after overlay unload until the
+  game restarts; cheat patches restore on unload. Settings auto-save to `native/overlay_full_settings.txt`.
+- Background scanner only scans while `Potato.isRunning` is set (idle in menus); instances are
+  re-scanned on each new run.
+- The Python trainer's Tkinter window (`megabonk_trainer.py` GUI) is a debug fallback only; the
+  native overlay above is the intended full-version GUI.
 
 ## Full 1.0.69 method map (no Ghidra needed)
 

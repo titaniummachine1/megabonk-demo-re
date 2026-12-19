@@ -11,6 +11,7 @@ leaderboard serialization and validation logic, and the progression formulas fou
 - `megabonk_offsets.py` — class slots, struct offsets, RVAs, constants.
 - `native/overlay.cpp` — native C++ D3D11/ImGui in-game overlay source (MinHook hooks, menu, automation).
 - `native/build.ps1`, `native/inject.py`, `native/megabonk_offsets.h` — MinGW build script, LoadLibrary injector/unload signal, C++ offsets header.
+- `native/overlay_full.cpp`, `native/megabonk_offsets_full.h`, `native/build_full.ps1` - native D3D11/ImGui in-game overlay for Megabonk v1.0.69 (full build), offsets header and build script.
 - `native/probe*.cpp`, `native/probe_chest.cpp` — exploration/probe source snapshots.
 - `third_party/` — Dear ImGui and MinHook sources used by the build script.
 - `docs/OFFSETS.md` â€” detailed offset & structure reference with live-verified evidence notes.

@@ -1,0 +1,1360 @@
+// Megabonk v1.0.69 (full) - in-game D3D11 overlay (Dear ImGui + MinHook)
+// Build: native/build_full.ps1 (MinGW-w64 g++). Inject: python native/inject.py native/megabonk_overlay_full.dll
+// Unload: F11 in game, or `python native/inject.py --unload`.
+//
+// Keys: INSERT = show/hide overlay, F1..F8 = trainer hotkeys, F11 = unload & restore cheats.
+// Safety guard (upload kill-switch + Sus anti-snitch) is installed FIRST and intentionally stays
+// patched after overlay unload (persists until game restart).
+
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstdarg>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+#include "imgui.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+#include "MinHook.h"
+#include "megabonk_offsets_full.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+static const wchar_t* UNLOAD_EVENT_NAME = L"Local\\MegabonkOverlayUnload";
+static const char* SETTINGS_PATH = "C:\\gitProjects\\Megabonk CHeats\\native\\overlay_full_settings.txt";
+static const char* LOG_PATH      = "C:\\gitProjects\\Megabonk CHeats\\native\\overlay_full_log.txt";
+
+// ---------------------------------------------------------------------------
+// logging (events + periodic status; append to file)
+// ---------------------------------------------------------------------------
+static void log_line(const char* fmt, ...) {
+    FILE* f = fopen(LOG_PATH, "a");
+    if (!f) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(f, "[%02d:%02d:%02d.%03d] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+
+// ---------------------------------------------------------------------------
+// safe memory helpers
+// ---------------------------------------------------------------------------
+static uintptr_t g_ga = 0;
+
+static bool readable(uintptr_t addr, size_t n = 1) {
+    if (!addr) return false;
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    DWORD p = mbi.Protect & 0xFF;
+    if (p == PAGE_NOACCESS || p == PAGE_GUARD || (mbi.Protect & PAGE_GUARD)) return false;
+    uintptr_t end = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+    return addr + n <= end && addr + n > addr;
+}
+
+template <typename T>
+static inline T rd(uintptr_t a) {
+    T v{};
+    if (readable(a, sizeof(T))) memcpy(&v, (void*)a, sizeof(T));
+    return v;
+}
+
+static bool read_cstr(uintptr_t p, char* out, size_t maxlen) {
+    if (!out || maxlen == 0) return false;
+    out[0] = 0;
+    if (!p) return false;
+    for (size_t i = 0; i + 1 < maxlen; i++) {
+        if (!readable(p + i, 1)) break;
+        char c = *(char*)(p + i);
+        out[i] = c;
+        if (!c) return true;
+    }
+    out[maxlen - 1] = 0;
+    return out[0] != 0;
+}
+
+static bool write_mem(uintptr_t addr, const void* data, size_t n, bool exec = false) {
+    if (!addr || !data || !n) return false;
+    DWORD old = 0;
+    DWORD prot = exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
+    if (!VirtualProtect((LPVOID)addr, n, prot, &old)) return false;
+    memcpy((void*)addr, data, n);
+    if (exec) FlushInstructionCache(GetCurrentProcess(), (LPCVOID)addr, n);
+    DWORD tmp = 0;
+    VirtualProtect((LPVOID)addr, n, old, &tmp);
+    return true;
+}
+
+static bool klass_name(uintptr_t klass, char* out, size_t maxlen) {
+    if (!out || maxlen == 0) return false;
+    out[0] = 0;
+    if (!klass || !readable(klass + Off::KLASS_NAME_PTR, 8)) return false;
+    uintptr_t np = rd<uintptr_t>(klass + Off::KLASS_NAME_PTR);
+    return read_cstr(np, out, maxlen) && out[0];
+}
+
+static uintptr_t resolve_class(uintptr_t slot_rva, const char* expected) {
+    if (!g_ga) return 0;
+    uintptr_t k = rd<uintptr_t>(g_ga + slot_rva);
+    if (!k) return 0;
+    char nm[64];
+    if (!klass_name(k, nm, sizeof(nm))) return 0;
+    return strcmp(nm, expected) == 0 ? k : 0;
+}
+
+template <typename F>
+static uintptr_t scan_for_qword(uint64_t needle, F valid, size_t max_region = 0x20000000) {
+    uintptr_t addr = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    const size_t CHUNK = 8 * 1024 * 1024;
+    std::vector<uint8_t> buf;
+    while (addr < 0x7FFFFFFFFFFFULL) {
+        if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
+        uintptr_t base = (uintptr_t)mbi.BaseAddress;
+        size_t size = mbi.RegionSize;
+        DWORD p = mbi.Protect & 0xFF;
+        bool priv_rw = (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+                        (p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                         p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) &&
+                        size > 0 && size <= max_region);
+        if (priv_rw) {
+            size_t off = 0;
+            while (off + 8 <= size) {
+                size_t n = std::min(CHUNK, size - off);
+                if (!readable(base + off, n)) break;
+                buf.resize(n);
+                memcpy(buf.data(), (void*)(base + off), n);
+                for (size_t i = 0; i + 8 <= n; i += 8) {
+                    if (memcmp(buf.data() + i, &needle, 8) == 0) {
+                        uintptr_t cand = base + off + i;
+                        if (valid(cand)) return cand;
+                    }
+                }
+                if (n < CHUNK) break;
+                off += n - 8; // 8-byte overlap so objects across a chunk boundary are found
+            }
+        }
+        uintptr_t next = base + size;
+        if (next <= addr) break;
+        addr = next;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// IL2CPP exported API (class lookup + Time.timeScale). Init-once, thread-safe.
+// ---------------------------------------------------------------------------
+static bool g_il2cpp_ready = false;
+static void* g_cs_image = nullptr;
+static void* (*g_il2cpp_class_from_name)(void*, const char*, const char*) = nullptr;
+static float (__fastcall* g_getTimeScale)() = nullptr;
+static void (__fastcall* g_setTimeScale)(float) = nullptr;
+static INIT_ONCE g_il2cpp_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
+    HMODULE ga = (HMODULE)g_ga;
+    if (!ga) ga = GetModuleHandleW(L"GameAssembly.dll");
+    if (!ga) return TRUE;
+    auto domain_get = (void* (*)())GetProcAddress(ga, "il2cpp_domain_get");
+    auto asm_open = (void* (*)(void*, const char*))GetProcAddress(ga, "il2cpp_domain_assembly_open");
+    auto asm_image = (void* (*)(void*))GetProcAddress(ga, "il2cpp_assembly_get_image");
+    g_il2cpp_class_from_name = (void* (*)(void*, const char*, const char*))GetProcAddress(ga, "il2cpp_class_from_name");
+    auto resolve_icall = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_resolve_icall");
+    if (resolve_icall) {
+        g_getTimeScale = (float (__fastcall*)())resolve_icall("UnityEngine.Time::get_timeScale");
+        g_setTimeScale = (void (__fastcall*)(float))resolve_icall("UnityEngine.Time::set_timeScale");
+    }
+    if (domain_get && asm_open && asm_image && g_il2cpp_class_from_name) {
+        void* dom = domain_get();
+        if (dom) {
+            void* as = asm_open(dom, "Assembly-CSharp.dll");
+            if (as) g_cs_image = asm_image(as);
+        }
+    }
+    g_il2cpp_ready = (g_cs_image != nullptr);
+    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p",
+             g_il2cpp_ready ? 1 : 0, g_cs_image, (void*)g_il2cpp_class_from_name,
+             (void*)g_getTimeScale, (void*)g_setTimeScale);
+    return TRUE;
+}
+
+static bool init_il2cpp_api() {
+    InitOnceExecuteOnce(&g_il2cpp_once, init_il2cpp_once, nullptr, nullptr);
+    return g_il2cpp_ready;
+}
+
+static float read_time_scale() {
+    if (g_getTimeScale) return g_getTimeScale();
+    return 1.0f;
+}
+static void write_time_scale(float v) {
+    if (g_setTimeScale) g_setTimeScale(v);
+}
+
+static uintptr_t il2cpp_class(const char* ns, const char* name) {
+    if (!init_il2cpp_api() || !g_il2cpp_class_from_name || !g_cs_image) return 0;
+    uintptr_t k = (uintptr_t)g_il2cpp_class_from_name(g_cs_image, ns, name);
+    if (!k) return 0;
+    char nm[64];
+    if (!klass_name(k, nm, sizeof(nm)) || strcmp(nm, name) != 0) return 0;
+    return k;
+}
+
+// ---------------------------------------------------------------------------
+// Safety guard (anti-snitch) - installed first, never restored on unload
+// ---------------------------------------------------------------------------
+struct GuardPatch {
+    uintptr_t rva;
+    uint8_t patch[3];
+    size_t patch_len;
+    uint8_t expect[8];
+    size_t expect_len;
+    const char* name;
+};
+
+static const GuardPatch kGuardPatches[] = {
+    { Off::UPLOAD_SCORE_RVA,          {0xC3},            1, {0x89,0x4C,0x24,0x08,0x53},       5, "Leaderboards::UploadScore" },
+    { Off::LB_SLM_UPLOAD_RVA,         {0xC3},            1, {0x40,0x55,0x56,0x57,0x41},       5, "SLMNew::UploadLeaderboardScore" },
+    { Off::LB_QUEUE_UPLOAD_RVA,       {0xC3},            1, {0x40,0x53,0x55,0x56,0x57},       5, "SLMNew::QueueLeaderboardUpload" },
+    { Off::LB_CHECK_UPLOAD_QUEUE_RVA, {0xC3},            1, {0x48,0x83,0xEC,0x38,0x80},       5, "SLMNew::CheckUploadQueue" },
+    { Off::SUS_CHECKMODS_RVA,         {0x30,0xC0,0xC3},  3, {0x48,0x89,0x4C,0x24,0x08,0x53},  6, "Sus::CheckMods" },
+};
+
+static bool g_guard_ok = false;
+static char g_guard_msg[384] = "not installed";
+static char g_last_guard_log[384] = "";
+
+static void guard_log_state(const char* s) {
+    if (strcmp(s, g_last_guard_log) != 0) {
+        strncpy(g_last_guard_log, s, sizeof(g_last_guard_log) - 1);
+        g_last_guard_log[sizeof(g_last_guard_log) - 1] = 0;
+        log_line("guard: %s", s);
+    }
+}
+
+static bool guard_patches_intact() {
+    if (!g_ga) return false;
+    for (const auto& gp : kGuardPatches) {
+        uintptr_t a = g_ga + gp.rva;
+        if (!readable(a, gp.patch_len)) return false;
+        if (memcmp((void*)a, gp.patch, gp.patch_len) != 0) return false;
+    }
+    return true;
+}
+
+static bool install_guard() {
+    if (!g_ga) {
+        g_guard_ok = false;
+        snprintf(g_guard_msg, sizeof(g_guard_msg), "GameAssembly.dll base missing");
+        guard_log_state(g_guard_msg);
+        return false;
+    }
+    int uploads = 0, ac = 0;
+    for (const auto& gp : kGuardPatches) {
+        uintptr_t a = g_ga + gp.rva;
+        if (!readable(a, gp.expect_len)) {
+            g_guard_ok = false;
+            snprintf(g_guard_msg, sizeof(g_guard_msg), "failed: cannot read %s at 0x%llx", gp.name, (unsigned long long)gp.rva);
+            guard_log_state(g_guard_msg);
+            return false;
+        }
+        uint8_t cur[8] = {};
+        memcpy(cur, (void*)a, gp.expect_len);
+        bool already = (memcmp(cur, gp.patch, gp.patch_len) == 0);
+        if (!already) {
+            if (memcmp(cur, gp.expect, gp.expect_len) != 0) {
+                g_guard_ok = false;
+                snprintf(g_guard_msg, sizeof(g_guard_msg),
+                         "failed: unexpected bytes for %s at 0x%llx (got %02x %02x %02x %02x %02x, wrong game build?)",
+                         gp.name, (unsigned long long)gp.rva, cur[0], cur[1], cur[2], cur[3], cur[4]);
+                guard_log_state(g_guard_msg);
+                return false;
+            }
+            if (!write_mem(a, gp.patch, gp.patch_len, true) || memcmp((void*)a, gp.patch, gp.patch_len) != 0) {
+                g_guard_ok = false;
+                snprintf(g_guard_msg, sizeof(g_guard_msg), "failed: write/verify %s failed", gp.name);
+                guard_log_state(g_guard_msg);
+                return false;
+            }
+        }
+        if (gp.rva == Off::SUS_CHECKMODS_RVA) ac++; else uploads++;
+    }
+
+    // native steam_api64.dll export backstop (only if stock Valve code; packed emulator skipped)
+    const char* native_msg = "steam_api64 export not found";
+    HMODULE st = GetModuleHandleW(L"steam_api64.dll");
+    if (st) {
+        FARPROC p = GetProcAddress(st, Off::STEAM_UPLOAD_EXPORT);
+        if (p) {
+            uint8_t code[8] = {};
+            bool can_read = readable((uintptr_t)p, 8);
+            if (can_read) memcpy(code, (void*)p, 8);
+            if (can_read && code[0] == 0x31 && code[1] == 0xC0 && code[2] == 0xC3) {
+                native_msg = "steam upload export already blocked";
+            } else if (can_read && (code[0] == 0x48 || code[0] == 0x4C || code[0] == 0x40 ||
+                                    code[0] == 0xE9 || code[0] == 0xFF || code[0] == 0x55 ||
+                                    code[0] == 0x53)) {
+                uint8_t np[3] = {0x31, 0xC0, 0xC3}; // xor eax,eax; ret
+                if (write_mem((uintptr_t)p, np, 3, true) && memcmp((void*)p, np, 3) == 0)
+                    native_msg = "steam upload export blocked (native)";
+                else
+                    native_msg = "native export patch failed (game gates active)";
+            } else {
+                native_msg = "packed/offline steam emulator (not patched, already offline)";
+            }
+        }
+    }
+    g_guard_ok = true;
+    snprintf(g_guard_msg, sizeof(g_guard_msg), "ON (%d upload gates + %d anti-snitch, %s; persists until game restart)",
+             uploads, ac, native_msg);
+    guard_log_state(g_guard_msg);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// background scanner: PlayerHealth + DetectPickups instances (full heap scan ~5.5 s each).
+// Only scans while a run is active (Potato.isRunning); idle in menus.
+// ---------------------------------------------------------------------------
+static HANDLE g_scan_stop_evt = nullptr;
+static HANDLE g_scan_thread = nullptr;
+static volatile uintptr_t g_ph_addr_shared = 0;
+static volatile uintptr_t g_dp_addr_shared = 0;
+static uintptr_t g_ph_klass_shared = 0;
+static uintptr_t g_dp_klass_shared = 0;
+static volatile LONG g_run_generation = 0;
+
+static bool valid_ph_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    int hp = rd<int>(a + Off::PH_HP);
+    int mx = rd<int>(a + Off::PH_MAX_HP);
+    return hp >= 1 && hp <= 100000 && mx >= 1 && mx <= 100000 && hp <= mx;
+}
+
+static bool valid_dp_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    uintptr_t col = rd<uintptr_t>(a + Off::DP_COLLIDER_FIELD);
+    if (!col) return false;
+    // Require the collider to be a UnityEngine.SphereCollider (filters false positives whose
+    // +0x20 happens to point at some arbitrary heap object).
+    char nm[64];
+    if (!klass_name(rd<uintptr_t>(col), nm, sizeof(nm))) return false;
+    if (strcmp(nm, "SphereCollider") != 0) return false;
+    return rd<uintptr_t>(col + Off::OBJ_CACHED_PTR) != 0;
+}
+
+static DWORD WINAPI scanner_thread(LPVOID) {
+    bool prev_in_run = false;
+    while (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 1000) == WAIT_TIMEOUT) {
+        if (!g_ga) continue;
+        uintptr_t pst = resolve_class(Off::SLOT_POTATO, "Potato");
+        uintptr_t psb = pst ? rd<uintptr_t>(pst + Off::KLASS_STATIC_FIELDS) : 0;
+        bool in_run = psb && rd<uint32_t>(psb + Off::POTATO_IS_RUNNING) != 0;
+        if (in_run && !prev_in_run) {
+            InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr);
+            InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
+            LONG gen = InterlockedIncrement(&g_run_generation);
+            log_line("scanner: run started (generation %ld)", gen);
+        } else if (!in_run && prev_in_run) {
+            log_line("scanner: run ended");
+        }
+        prev_in_run = in_run;
+        if (!in_run) continue;
+
+        if (!g_ph_klass_shared) g_ph_klass_shared = resolve_class(Off::SLOT_PLAYER_HEALTH, "PlayerHealth");
+        if (g_ph_klass_shared) {
+            uintptr_t ph = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr, nullptr);
+            bool valid = ph && valid_ph_for(ph, g_ph_klass_shared);
+            if (ph && !valid) {
+                InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr);
+                log_line("scanner: PlayerHealth 0x%llx invalidated, rescanning", (unsigned long long)ph);
+                ph = 0;
+            }
+            if (!valid) {
+                uintptr_t k = g_ph_klass_shared;
+                uintptr_t found = scan_for_qword((uint64_t)k, [k](uintptr_t a) { return valid_ph_for(a, k); });
+                if (found) {
+                    InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, (PVOID)found);
+                    log_line("scanner: PlayerHealth = 0x%llx", (unsigned long long)found);
+                } else {
+                    log_line("scanner: PlayerHealth not found");
+                }
+            }
+        }
+        if (WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) break;
+
+        if (!g_dp_klass_shared) g_dp_klass_shared = il2cpp_class("", "DetectPickups");
+        if (g_dp_klass_shared) {
+            uintptr_t dp = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr, nullptr);
+            bool valid = dp && valid_dp_for(dp, g_dp_klass_shared);
+            if (dp && !valid) {
+                InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
+                log_line("scanner: DetectPickups 0x%llx invalidated, rescanning", (unsigned long long)dp);
+                dp = 0;
+            }
+            if (!valid) {
+                uintptr_t k = g_dp_klass_shared;
+                uintptr_t found = scan_for_qword((uint64_t)k, [k](uintptr_t a) { return valid_dp_for(a, k); });
+                if (found) {
+                    InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, (PVOID)found);
+                    log_line("scanner: DetectPickups = 0x%llx", (unsigned long long)found);
+                } else {
+                    log_line("scanner: DetectPickups not found");
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Trainer state
+// ---------------------------------------------------------------------------
+struct Trainer {
+    bool  god_mode = true;
+    float speed = 2.0f;
+    float interact = 100.0f;
+    float pickup = 500.0f;
+    bool  skip_chests = true;
+    bool  pause_on_menu = false;
+
+    // classes
+    uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
+    uintptr_t potato_static = 0;
+    uint64_t last_chest_class_scan = 0;
+
+    // instances
+    uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
+    LONG last_run_gen = 0;
+
+    // speed bookkeeping
+    bool  mv_has = false;
+    float mv_base[3] = { 0, 0, 0 };
+    float mv_written[3] = { 0, 0, 0 };
+
+    // interact bookkeeping
+    bool  di_has = false;
+    float di_base = 0, di_written = 0;
+
+    // health
+    bool    damage_patched = false;
+    uint8_t damage_orig = 0;
+
+    // pickup hook
+    bool      pickup_patched = false;
+    uint8_t   pickup_orig[2][5] = {};
+    uint8_t   pickup_cave_orig[16] = {};
+    float     pickup_code_value = -1.0f;
+    uintptr_t pickup_applied_collider = 0;
+    float     pickup_applied_value = 0.0f;
+
+    // chest filter
+    bool     chest_patched = false;
+    uint8_t  chest_vt_orig[8] = {};
+    uint8_t  chest_cave_orig[16] = {};
+    uint64_t last_chest_scan = 0;
+
+    // settings persistence
+    bool settings_loaded = false;
+    uint32_t settings_hash = 0;
+    uint64_t settings_dirty_time = 0;
+
+    // status
+    int last_hp = 0, last_max_hp = 0;
+    char status[768] = "starting...";
+    char err[256] = "";
+
+    uint32_t settings_signature() {
+        uint32_t h = 2166136261u;
+        auto mix = [&](const void* p, size_t n) {
+            const uint8_t* b = (const uint8_t*)p;
+            for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
+        };
+        mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
+        mix(&skip_chests, 1); mix(&pause_on_menu, 1);
+        return h;
+    }
+
+    void load_settings() {
+        FILE* f = fopen(SETTINGS_PATH, "r");
+        if (!f) return;
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            char key[64] = {}, val[128] = {};
+            if (sscanf(line, "%63[^=]=%127s", key, val) != 2) continue;
+            int iv = atoi(val);
+            float fv = (float)atof(val);
+            if (!strcmp(key, "god_mode")) god_mode = iv != 0;
+            else if (!strcmp(key, "speed")) speed = fminf(10.0f, fmaxf(1.0f, fv));
+            else if (!strcmp(key, "interact")) interact = fminf(500.0f, fmaxf(1.0f, fv));
+            else if (!strcmp(key, "pickup")) pickup = fminf(2000.0f, fmaxf(0.0f, fv));
+            else if (!strcmp(key, "skip_chests")) skip_chests = iv != 0;
+            else if (!strcmp(key, "pause_on_menu")) pause_on_menu = iv != 0;
+        }
+        fclose(f);
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d",
+                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0);
+    }
+
+    void save_settings() {
+        FILE* f = fopen(SETTINGS_PATH, "w");
+        if (!f) return;
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\n",
+                god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0);
+        fclose(f);
+    }
+
+    bool valid_health(uintptr_t a) { return ph_klass && valid_ph_for(a, ph_klass); }
+
+    bool valid_interact(uintptr_t a) {
+        if (!di_klass || rd<uintptr_t>(a) != di_klass) return false;
+        if (!rd<uintptr_t>(a + Off::DI_CACHED_PTR)) return false;
+        uint32_t mask = rd<uint32_t>(a + Off::DI_LAYER_MASK);
+        if ((mask & Off::EXPECTED_DI_MASK_BITS) != Off::EXPECTED_DI_MASK_BITS) return false;
+        float r = rd<float>(a + Off::DI_RANGE);
+        return r > 0.05f && r < 1e6f;
+    }
+
+    void resolve_classes() {
+        if (!pm_klass) pm_klass = resolve_class(Off::SLOT_PLAYER_MOVEMENT, "PlayerMovement");
+        if (!pmv_klass) pmv_klass = il2cpp_class("Assets.Scripts.Player.Movement", "PlayerMovementValues");
+        if (!ph_klass) ph_klass = resolve_class(Off::SLOT_PLAYER_HEALTH, "PlayerHealth");
+        if (!potato_klass) {
+            potato_klass = resolve_class(Off::SLOT_POTATO, "Potato");
+            if (potato_klass) potato_static = rd<uintptr_t>(potato_klass + Off::KLASS_STATIC_FIELDS);
+        }
+        if (!di_klass) di_klass = resolve_class(Off::SLOT_DETECT_INTERACTABLES, "DetectInteractables");
+        if (!dp_klass) {
+            dp_klass = il2cpp_class("", "DetectPickups");
+            if (dp_klass) log_line("class DetectPickups = 0x%llx", (unsigned long long)dp_klass);
+        }
+        if (!chest_klass) {
+            chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
+            if (chest_klass) {
+                log_line("class InteractableChest = 0x%llx", (unsigned long long)chest_klass);
+            } else {
+                uint64_t now = GetTickCount64();
+                if (now - last_chest_class_scan >= 3000) {
+                    last_chest_class_scan = now;
+                    chest_klass = find_chest_klass_by_scan();
+                    log_line("chest klass scan: %s (0x%llx)",
+                             chest_klass ? "found" : "not found", (unsigned long long)chest_klass);
+                }
+            }
+        }
+    }
+
+    // Fallback InteractableChest lookup (does not depend on il2cpp_class_from_name):
+    // find the class name string in the same metadata region as di_klass, then find the
+    // Il2CppClass that references it with matching namespace and CanInteract vtable slot.
+    uintptr_t find_chest_klass_by_scan() {
+        if (!di_klass) return 0;
+        uintptr_t di_name_ptr = rd<uintptr_t>(di_klass + Off::KLASS_NAME_PTR);
+        if (!di_name_ptr) return 0;
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery((LPCVOID)di_name_ptr, &mbi, sizeof(mbi))) return 0;
+        uintptr_t sbase = (uintptr_t)mbi.BaseAddress;
+        size_t ssize = mbi.RegionSize;
+        if (!(ssize > 0 && ssize <= 0x4000000)) return 0;
+        std::vector<uint8_t> sbuf(ssize);
+        if (!readable(sbase, ssize)) return 0;
+        memcpy(sbuf.data(), (void*)sbase, ssize);
+        const char* cname = Off::CHEST_CLASS_NAME;
+        size_t clen = strlen(cname);
+        size_t found_off = (size_t)-1;
+        for (size_t i = 0; i + clen + 1 <= ssize; i++) {
+            if (sbuf[i] == cname[0] && memcmp(sbuf.data() + i, cname, clen) == 0 && sbuf[i + clen] == 0) {
+                found_off = i;
+                break;
+            }
+        }
+        if (found_off == (size_t)-1) return 0;
+        uint64_t nameaddr = (uint64_t)(sbase + found_off);
+        uint64_t expected_vt = (uint64_t)(g_ga + Off::BASEINTERACTABLE_CANINTERACT_RVA);
+        uintptr_t K = 0;
+        // scan the metadata region containing di_klass first (fast), then all private RW regions
+        auto check_region = [&](uintptr_t rb, size_t rs) -> uintptr_t {
+            if (!(rs > 0 && rs <= 0x20000000) || !readable(rb, rs)) return 0;
+            std::vector<uint8_t> buf(rs);
+            memcpy(buf.data(), (void*)rb, rs);
+            for (size_t i = 0; i + 8 <= rs; i += 8) {
+                if (memcmp(buf.data() + i, &nameaddr, 8) != 0) continue;
+                if (i < 0x10) continue;
+                uintptr_t kc = rb + i - 0x10;
+                uintptr_t ns = rd<uintptr_t>(kc + 0x18);
+                if (!ns || !readable(ns, 1)) continue;
+                char nsbuf[128];
+                if (!read_cstr(ns, nsbuf, sizeof(nsbuf))) continue;
+                if (strcmp(nsbuf, Off::CHEST_CLASS_NAMESPACE) != 0) continue;
+                if (rd<uint64_t>(kc + Off::CHEST_VTABLE_CANINTERACT_PTR) != expected_vt) continue;
+                return kc;
+            }
+            return 0;
+        };
+        uintptr_t dkl = di_klass;
+        if (VirtualQuery((LPCVOID)dkl, &mbi, sizeof(mbi))) {
+            K = check_region((uintptr_t)mbi.BaseAddress, mbi.RegionSize);
+            if (!K) {
+                // try the larger region around the name string
+                if (VirtualQuery((LPCVOID)di_name_ptr, &mbi, sizeof(mbi)))
+                    K = check_region((uintptr_t)mbi.BaseAddress, mbi.RegionSize);
+            }
+            if (K) return K;
+        }
+        // fallback: all private RW regions
+        uintptr_t addr = 0;
+        while (addr < 0x7FFFFFFFFFFFULL) {
+            if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
+            uintptr_t b = (uintptr_t)mbi.BaseAddress;
+            size_t sz = mbi.RegionSize;
+            DWORD p = mbi.Protect & 0xFF;
+            bool priv_rw = (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+                            (p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                             p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) &&
+                            sz > 0 && sz <= 0x20000000);
+            if (priv_rw) {
+                K = check_region(b, sz);
+                if (K) return K;
+            }
+            uintptr_t next = b + sz;
+            if (next <= addr) break;
+            addr = next;
+        }
+        return 0;
+    }
+
+    void unpatch_damage() {
+        if (!g_ga) return;
+        if (damage_patched) {
+            uint8_t orig = damage_orig ? damage_orig : 0x40; // full prologue starts 40 53 56 57
+            write_mem(g_ga + Off::DAMAGE_RVA, &orig, 1, true);
+            damage_patched = false;
+        }
+    }
+
+    void apply_health() {
+        if (!ph_klass) return;
+        uintptr_t shared = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr, nullptr);
+        if (shared && (!ph_addr || shared != ph_addr || !valid_health(ph_addr))) ph_addr = shared;
+        if (!ph_addr || !valid_health(ph_addr)) {
+            if (damage_patched && !god_mode) unpatch_damage();
+            return;
+        }
+        int hp = rd<int>(ph_addr + Off::PH_HP);
+        int mx = rd<int>(ph_addr + Off::PH_MAX_HP);
+        last_hp = hp; last_max_hp = mx;
+        if (god_mode) {
+            if (!damage_patched) {
+                uintptr_t pa = g_ga + Off::DAMAGE_RVA;
+                uint8_t cur = rd<uint8_t>(pa);
+                if (cur != 0xC3) {
+                    damage_orig = cur;
+                    if (write_mem(pa, "\xC3", 1, true)) damage_patched = true;
+                } else damage_patched = true;
+            }
+            if (mx > 0 && hp != mx) write_mem(ph_addr + Off::PH_HP, &mx, 4);
+        } else {
+            unpatch_damage();
+        }
+    }
+
+    void apply_speed() {
+        if (pm_klass) {
+            uintptr_t st = rd<uintptr_t>(pm_klass + Off::KLASS_STATIC_FIELDS);
+            uintptr_t inst = st ? rd<uintptr_t>(st + Off::PM_STATIC_INSTANCE) : 0;
+            if (!inst || rd<uintptr_t>(inst) != pm_klass) { pm_inst = 0; mv_addr = 0; }
+            else {
+                uintptr_t mv = rd<uintptr_t>(inst + Off::PM_MOVEMENT_VALUES);
+                if (mv && rd<uintptr_t>(mv) != 0) {
+                    if (!pmv_klass) {
+                        char nm[64];
+                        if (klass_name(rd<uintptr_t>(mv), nm, sizeof(nm)) && strcmp(nm, "PlayerMovementValues") == 0)
+                            pmv_klass = rd<uintptr_t>(mv);
+                    }
+                    if (!pmv_klass || rd<uintptr_t>(mv) == pmv_klass) { pm_inst = inst; mv_addr = mv; }
+                    else mv_addr = 0;
+                } else mv_addr = 0;
+            }
+        }
+        if (!mv_addr) return;
+        const uintptr_t offs[3] = { Off::PMV_MOVE_SPEED, Off::PMV_MAX_RUN_SPEED, Off::PMV_SLIDE_FORCE };
+        float cur[3];
+        for (int i = 0; i < 3; i++) cur[i] = rd<float>(mv_addr + offs[i]);
+        if (speed <= 1.0001f) {
+            if (mv_has) {
+                bool dif = false;
+                for (int i = 0; i < 3; i++) if (mv_written[i] != mv_base[i]) dif = true;
+                if (dif) {
+                    for (int i = 0; i < 3; i++) write_mem(mv_addr + offs[i], &mv_base[i], 4);
+                    memcpy(mv_written, mv_base, sizeof(mv_base));
+                }
+            }
+            return;
+        }
+        if (!mv_has) {
+            memcpy(mv_base, cur, sizeof(cur));
+            memcpy(mv_written, cur, sizeof(cur));
+            mv_has = true;
+        }
+        // Detect game-side rewrites (stat update / character switch / Init()): rebase.
+        for (int i = 0; i < 3; i++) {
+            float tol = fmaxf(0.01f, fabsf(mv_written[i]) * 0.002f);
+            if (fabsf(cur[i] - mv_written[i]) > tol) mv_base[i] = cur[i];
+        }
+        float tgt[3];
+        for (int i = 0; i < 3; i++) tgt[i] = mv_base[i] * speed;
+        for (int i = 0; i < 3; i++) {
+            float tol = fmaxf(1e-4f, fabsf(tgt[i]) * 1e-6f);
+            if (fabsf(cur[i] - tgt[i]) > tol) write_mem(mv_addr + offs[i], &tgt[i], 4);
+        }
+        memcpy(mv_written, tgt, sizeof(tgt));
+    }
+
+    void apply_interact() {
+        if (!di_addr || !valid_interact(di_addr)) return;
+        float cur = rd<float>(di_addr + Off::DI_RANGE);
+        if (interact <= 1.0001f) {
+            if (di_has && di_written != di_base) {
+                write_mem(di_addr + Off::DI_RANGE, &di_base, 4);
+                di_written = di_base;
+            }
+            return;
+        }
+        if (!di_has) {
+            di_base = di_written = cur;
+            di_has = true;
+        }
+        float tol = fmaxf(0.01f, fabsf(di_written) * 0.002f);
+        if (fabsf(cur - di_written) > tol) di_base = cur;
+        float tgt = fminf(di_base * interact, 50000.0f);
+        float dt = fmaxf(1e-4f, fabsf(tgt) * 1e-6f);
+        if (fabsf(cur - tgt) > dt) write_mem(di_addr + Off::DI_RANGE, &tgt, 4);
+        di_written = tgt;
+    }
+
+    static void fill_pickup_code(uint8_t code[16], float radius) {
+        memset(code, 0xCC, 16);
+        uint32_t bits = 0;
+        memcpy(&bits, &radius, 4);
+        code[0] = 0xB8; // mov eax, imm32
+        memcpy(code + 1, &bits, 4);
+        code[5] = 0x66; code[6] = 0x0F; code[7] = 0x6E; code[8] = 0xC0; // movd xmm0, eax
+        code[9] = 0xC3; // ret
+    }
+
+    void unpatch_pickup() {
+        if (!g_ga) return;
+        if (pickup_patched) {
+            for (int i = 0; i < 2; i++) write_mem(g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i], pickup_orig[i], 5, true);
+            write_mem(g_ga + Off::PICKUP_CODE_CAVE_RVA, pickup_cave_orig, 16, true);
+            pickup_patched = false;
+            pickup_code_value = -1.0f;
+        }
+    }
+
+    void apply_pickup() {
+        if (pickup <= 0.0f) { if (pickup_patched) unpatch_pickup(); return; }
+        uintptr_t cave = g_ga + Off::PICKUP_CODE_CAVE_RVA;
+        if (!pickup_patched) {
+            uint8_t orig_cave[16];
+            if (!readable(cave, 16)) return;
+            memcpy(orig_cave, (void*)cave, 16);
+            bool all_cc = true;
+            for (int i = 0; i < 16; i++) if (orig_cave[i] != 0xCC) all_cc = false;
+            if (!all_cc) return; // cave is not free padding; leave game untouched
+            uint8_t origs[2][5];
+            for (int i = 0; i < 2; i++) {
+                uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                if (!readable(site, 5)) return;
+                memcpy(origs[i], (void*)site, 5);
+                if (origs[i][0] != 0xE8) return;
+                int32_t rel = 0; memcpy(&rel, origs[i] + 1, 4);
+                if ((uintptr_t)(site + 5 + rel) != g_ga + Off::PICKUP_GETSTAT_RVA) return;
+            }
+            uint8_t code[16]; fill_pickup_code(code, pickup);
+            if (!write_mem(cave, code, 16, true)) return;
+            int written = 0;
+            for (int i = 0; i < 2; i++) {
+                uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                uint8_t patch[5]; patch[0] = 0xE8;
+                int32_t rel = (int32_t)(cave - (site + 5));
+                memcpy(patch + 1, &rel, 4);
+                if (!write_mem(site, patch, 5, true)) {
+                    // revert partial patch
+                    for (int j = 0; j < written; j++)
+                        write_mem(g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[j], origs[j], 5, true);
+                    write_mem(cave, orig_cave, 16, true);
+                    return;
+                }
+                written++;
+            }
+            memcpy(pickup_orig, origs, sizeof(origs));
+            memcpy(pickup_cave_orig, orig_cave, 16);
+            pickup_patched = true;
+            pickup_code_value = pickup;
+            return;
+        }
+        if (pickup_code_value != pickup) {
+            uint8_t code[16]; fill_pickup_code(code, pickup);
+            if (write_mem(cave, code, 16, true)) pickup_code_value = pickup;
+        }
+    }
+
+    // Push the pickup radius live into DetectPickups' SphereCollider (main thread only).
+    bool unity_obj_dead(uintptr_t obj) {
+        typedef bool (__fastcall *ObjEqFn)(void*, void*);
+        return ((ObjEqFn)(g_ga + Off::UNITY_OP_EQUALITY_RVA))((void*)obj, nullptr);
+    }
+
+    void apply_pickup_collider() {
+        if (pickup > 0.0f && pickup_patched) {
+            uintptr_t shared = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr, nullptr);
+            if (shared && shared != dp_addr) dp_addr = shared;
+            if (!dp_addr || !dp_klass || rd<uintptr_t>(dp_addr) != dp_klass) return;
+            uintptr_t col = rd<uintptr_t>(dp_addr + Off::DP_COLLIDER_FIELD);
+            if (!col || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) return;
+            if (pickup_applied_collider == col && pickup_applied_value == pickup) return;
+            // Final liveness check via UnityEngine.Object.op_Equality(obj, null) before touching
+            // the native collider (a destroyed/stale wrapper would crash in set_radius_Injected).
+            if (unity_obj_dead(dp_addr) || unity_obj_dead(col)) {
+                dp_addr = 0;
+                return;
+            }
+            typedef void (__fastcall *SetRadiusFn)(void*, float);
+            ((SetRadiusFn)(g_ga + Off::SPHERECOLLIDER_SET_RADIUS_RVA))((void*)col, pickup);
+            pickup_applied_collider = col;
+            pickup_applied_value = pickup;
+            log_line("pickup collider pushed: dp=0x%llx col=0x%llx radius=%.0f",
+                     (unsigned long long)dp_addr, (unsigned long long)col, pickup);
+        } else if (pickup <= 0.0f && pickup_applied_collider) {
+            // pickup hook has already been unpatched in apply_pickup(), so GetStat returns base
+            uintptr_t col = pickup_applied_collider;
+            if (rd<uintptr_t>(col + Off::OBJ_CACHED_PTR) && !unity_obj_dead(col)) {
+                typedef float (__fastcall *GetStatFn)(int, void*);
+                float base = ((GetStatFn)(g_ga + Off::PICKUP_GETSTAT_RVA))(Off::DP_PICKUP_STAT_ID, nullptr);
+                if (base > 0.0f && base < 1000.0f) {
+                    typedef void (__fastcall *SetRadiusFn)(void*, float);
+                    ((SetRadiusFn)(g_ga + Off::SPHERECOLLIDER_SET_RADIUS_RVA))((void*)col, base);
+                }
+            }
+            pickup_applied_collider = 0;
+            pickup_applied_value = 0.0f;
+        }
+    }
+
+    void unpatch_chests() {
+        if (!chest_klass || !g_ga) return;
+        if (chest_patched) {
+            write_mem(chest_klass + Off::CHEST_VTABLE_CANINTERACT_PTR, chest_vt_orig, 8, true);
+            write_mem(g_ga + Off::CHEST_FILTER_CODE_CAVE_RVA, chest_cave_orig, 16, true);
+            chest_patched = false;
+        }
+    }
+
+    void apply_chests(uint64_t now) {
+        if (!skip_chests) { if (chest_patched) unpatch_chests(); return; }
+        if (chest_patched) return;
+        if (now - last_chest_scan < 2000) return;
+        last_chest_scan = now;
+        if (!chest_klass) return;
+        uintptr_t slot = chest_klass + Off::CHEST_VTABLE_CANINTERACT_PTR;
+        uintptr_t cave = g_ga + Off::CHEST_FILTER_CODE_CAVE_RVA;
+        uint8_t cur_vt[8], cur_cave[16];
+        if (!readable(slot, 8) || !readable(cave, 16)) return;
+        memcpy(cur_vt, (void*)slot, 8);
+        memcpy(cur_cave, (void*)cave, 16);
+        uintptr_t expected = g_ga + Off::BASEINTERACTABLE_CANINTERACT_RVA;
+        uintptr_t cur_vt_val = 0;
+        memcpy(&cur_vt_val, cur_vt, 8);
+        uint8_t code[16];
+        memset(code, 0xCC, 16);
+        code[0] = 0xE9;
+        int32_t rel = (int32_t)((g_ga + Off::CHEST_CANAFFORD_RVA) - (cave + 5));
+        memcpy(code + 1, &rel, 4);
+        if (cur_vt_val == cave) {
+            // already patched (leftover from a prior overlay instance): adopt
+            if (memcmp(cur_cave, code, 16) != 0) {
+                snprintf(err, sizeof(err), "chest cave unexpected (already patched?)");
+                return;
+            }
+            memcpy(chest_vt_orig, &expected, 8);
+            memset(chest_cave_orig, 0xCC, 16);
+            chest_patched = true;
+            err[0] = 0;
+            return;
+        }
+        if (cur_vt_val != expected) {
+            snprintf(err, sizeof(err), "chest filter: unexpected vtable slot value");
+            return;
+        }
+        bool all_cc = true;
+        for (int i = 0; i < 16; i++) if (cur_cave[i] != 0xCC) all_cc = false;
+        if (!all_cc) { snprintf(err, sizeof(err), "chest filter: cave not free padding"); return; }
+        if (!write_mem(cave, code, 16, true)) return;
+        uintptr_t cave_ptr = cave;
+        if (!write_mem(slot, &cave_ptr, 8, true)) { write_mem(cave, cur_cave, 16, true); return; }
+        memcpy(chest_vt_orig, cur_vt, 8);
+        memcpy(chest_cave_orig, cur_cave, 16);
+        chest_patched = true;
+        err[0] = 0;
+    }
+
+    void sync_run_generation() {
+        LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
+        if (gen != last_run_gen) {
+            last_run_gen = gen;
+            if (gen != 0) { ph_addr = 0; dp_addr = 0; }
+        }
+    }
+
+    void main_thread_tick(void* di_self, uint64_t now) {
+        if (!g_ga || !g_guard_ok) return;
+        sync_run_generation();
+        static bool logged_first_tick = false;
+        if (!logged_first_tick) {
+            logged_first_tick = true;
+            log_line("main tick: first call di_self=%p ph=%d dp=%d chest=%d god=%d",
+                     di_self, ph_addr ? 1 : 0, dp_addr ? 1 : 0, chest_klass ? 1 : 0, god_mode ? 1 : 0);
+        }
+        if (di_self && valid_interact((uintptr_t)di_self)) {
+            if (di_addr != (uintptr_t)di_self) { di_addr = (uintptr_t)di_self; di_has = false; }
+        }
+        apply_health();
+        apply_speed();
+        apply_interact();
+        apply_pickup();
+        apply_pickup_collider();
+        apply_chests(now);
+    }
+
+    void tick() {
+        if (!settings_loaded) {
+            settings_loaded = true;
+            load_settings();
+            settings_hash = settings_signature();
+        }
+        if (!g_ga) g_ga = (uintptr_t)GetModuleHandleW(L"GameAssembly.dll");
+        if (!g_ga) { snprintf(status, sizeof(status), "GameAssembly.dll not found"); return; }
+        sync_run_generation();
+        resolve_classes();
+        uint64_t now = GetTickCount64();
+
+        // Safety guard: retry while failed, verify/re-assert periodically while active.
+        static uint64_t last_guard_attempt = 0;
+        if (!g_guard_ok) {
+            if (now - last_guard_attempt >= 3000) {
+                last_guard_attempt = now;
+                g_last_guard_log[0] = 0;
+                install_guard();
+            }
+            snprintf(status, sizeof(status), "SAFETY GUARD FAILED - cheats disabled: %s", g_guard_msg);
+            return;
+        } else if (now - last_guard_attempt >= 1000) {
+            last_guard_attempt = now;
+            if (!guard_patches_intact()) {
+                log_line("guard: patches missing - re-installing");
+                g_last_guard_log[0] = 0;
+                install_guard();
+                if (!g_guard_ok) {
+                    snprintf(status, sizeof(status), "SAFETY GUARD LOST - cheats disabled: %s", g_guard_msg);
+                    return;
+                }
+            }
+        }
+
+        uint32_t h = settings_signature();
+        if (h != settings_hash) { settings_hash = h; settings_dirty_time = now; }
+        if (settings_dirty_time && now - settings_dirty_time >= 800) { save_settings(); settings_dirty_time = 0; }
+
+        bool in_run = potato_static && (rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) != 0);
+        snprintf(status, sizeof(status),
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | chests %s%s | run=%d",
+                 last_hp, last_max_hp, god_mode ? " [GOD]" : "",
+                 speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
+                 pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
+                         (pickup_patched ? " [hook]" : " [off]"),
+                 skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
+                 err[0] ? " (!)" : "", in_run ? 1 : 0);
+
+        static uint64_t last_status_log = 0;
+        if (now - last_status_log >= 3000) {
+            last_status_log = now;
+            log_line("status: %s | err=%s | guard=%s", status, err[0] ? err : "-", g_guard_ok ? "ON" : "FAILED");
+        }
+    }
+
+    void shutdown() {
+        unpatch_damage();
+        unpatch_pickup();
+        unpatch_chests();
+        if (mv_has && mv_addr) {
+            const uintptr_t offs[3] = { Off::PMV_MOVE_SPEED, Off::PMV_MAX_RUN_SPEED, Off::PMV_SLIDE_FORCE };
+            for (int i = 0; i < 3; i++) write_mem(mv_addr + offs[i], &mv_base[i], 4);
+            mv_has = false;
+        }
+        if (di_has && di_addr) write_mem(di_addr + Off::DI_RANGE, &di_base, 4);
+        di_has = false;
+        if (settings_loaded) save_settings();
+        log_line("shutdown: cheats restored, guard left active (persists until game restart)");
+    }
+};
+
+static Trainer g_trainer;
+static bool g_show_menu = true;
+static float g_saved_timescale = 1.0f;
+static bool g_paused_by_menu = false;
+
+// ---------------------------------------------------------------------------
+// D3D11 Present / ResizeBuffers hook + ImGui
+// ---------------------------------------------------------------------------
+static HMODULE g_hmod = nullptr;
+static volatile LONG g_unload_requested = 0;
+static volatile LONG g_render_done = 0;
+static HANDLE g_render_done_evt = nullptr;
+static HANDLE g_ext_unload_evt = nullptr;
+static LPVOID g_present_target = nullptr;
+static LPVOID g_resize_target = nullptr;
+static LPVOID g_diupdate_target = nullptr;
+static void* g_diupdate_orig = nullptr;
+
+static bool g_imgui_ready = false;
+static ID3D11Device* g_dev = nullptr;
+static ID3D11DeviceContext* g_ctx = nullptr;
+static ID3D11RenderTargetView* g_rtv = nullptr;
+static UINT g_rtv_w = 0, g_rtv_h = 0;
+static HWND g_hwnd = nullptr;
+static WNDPROC g_orig_wndproc = nullptr;
+static bool g_insert_prev = false;
+static bool g_f11_prev = false;
+static bool g_menu_was_open = false;
+static int  g_cursor_restore_count = 0;
+static bool g_hotkey_prev[8] = {};
+
+typedef BOOL (WINAPI* PresentFn)(IDXGISwapChain*, UINT, UINT);
+typedef HRESULT (WINAPI* ResizeBuffersFn)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+typedef void (__fastcall* DIUpdateFn)(void*, void*);
+static PresentFn oPresent = nullptr;
+static ResizeBuffersFn oResizeBuffers = nullptr;
+static DIUpdateFn oDIUpdate = nullptr;
+
+static void request_unload() { InterlockedExchange(&g_unload_requested, 1); }
+
+static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (g_imgui_ready && g_show_menu) {
+        if (msg == WM_SETCURSOR) {
+            SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+            return TRUE;
+        }
+        if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return 1;
+    }
+    return CallWindowProcW(g_orig_wndproc, hWnd, msg, wParam, lParam);
+}
+
+static void create_rtv(IDXGISwapChain* sw) {
+    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+    DXGI_SWAP_CHAIN_DESC sd;
+    if (FAILED(sw->GetDesc(&sd))) return;
+    ID3D11Texture2D* back = nullptr;
+    if (SUCCEEDED(sw->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back)) && back) {
+        D3D11_TEXTURE2D_DESC td;
+        back->GetDesc(&td);
+        g_rtv_w = td.Width;
+        g_rtv_h = td.Height;
+        g_dev->CreateRenderTargetView(back, nullptr, &g_rtv);
+        back->Release();
+    }
+}
+
+static void draw_menu() {
+    ImGui::SetNextWindowPos(ImVec2(40, 60), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Megabonk Trainer v1.0.69  [INSERT = hide, F11 = unload]", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
+    ImGui::Separator();
+    ImGui::Checkbox("God mode / full health  (F1)", &g_trainer.god_mode);
+    ImGui::SliderFloat("Movement speed  (F2 +0.5 / F3 -0.5 / F4 reset)", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
+    ImGui::SliderFloat("Interaction range  (F6 x100/off)", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
+    ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
+    ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
+    ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
+    if (ImGui::Button("Save settings now")) g_trainer.save_settings();
+    ImGui::SameLine();
+    ImGui::TextDisabled("settings auto-save (F5 = rescan)");
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", g_trainer.status);
+    if (g_trainer.err[0]) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", g_trainer.err);
+    ImGui::Separator();
+    if (g_guard_ok)
+        ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "SAFETY GUARD: %s", g_guard_msg);
+    else
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "SAFETY GUARD FAILED: %s", g_guard_msg);
+    ImGui::TextDisabled("Leaderboard upload kill-switch + Sus anti-snitch stay active after unload (until game restart).");
+    ImGui::TextDisabled("Cheats restore on unload (F11).");
+    ImGui::End();
+}
+
+static HRESULT WINAPI hkResizeBuffers(IDXGISwapChain* sw, UINT bc, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) {
+    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+    g_rtv_w = g_rtv_h = 0;
+    return oResizeBuffers(sw, bc, w, h, fmt, flags);
+}
+
+static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
+    if (InterlockedCompareExchange(&g_unload_requested, 0, 0) ||
+        (g_ext_unload_evt && WaitForSingleObject(g_ext_unload_evt, 0) == WAIT_OBJECT_0)) {
+        if (!g_render_done) {
+            if (g_paused_by_menu) { write_time_scale(g_saved_timescale); g_paused_by_menu = false; }
+            if (g_cursor_restore_count > 0) {
+                for (int i = 0; i < g_cursor_restore_count; i++) ShowCursor(FALSE);
+                g_cursor_restore_count = 0;
+            }
+            g_trainer.shutdown();
+            if (g_orig_wndproc && g_hwnd) {
+                SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, (LONG_PTR)g_orig_wndproc);
+                g_orig_wndproc = nullptr;
+            }
+            if (g_imgui_ready) {
+                ImGui_ImplDX11_Shutdown();
+                ImGui_ImplWin32_Shutdown();
+                ImGui::DestroyContext();
+                g_imgui_ready = false;
+            }
+            if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+            if (g_ctx) { g_ctx->Release(); g_ctx = nullptr; }
+            if (g_dev) { g_dev->Release(); g_dev = nullptr; }
+            HRESULT hr = oPresent(sw, sync, flags);
+            InterlockedExchange(&g_render_done, 1);
+            if (g_render_done_evt) SetEvent(g_render_done_evt);
+            return hr;
+        }
+        return oPresent(sw, sync, flags);
+    }
+
+    if (!g_imgui_ready) {
+        if (SUCCEEDED(sw->GetDevice(__uuidof(ID3D11Device), (void**)&g_dev)) && g_dev) {
+            g_dev->GetImmediateContext(&g_ctx);
+            DXGI_SWAP_CHAIN_DESC sd;
+            if (SUCCEEDED(sw->GetDesc(&sd)) && sd.OutputWindow) {
+                g_hwnd = sd.OutputWindow;
+                IMGUI_CHECKVERSION();
+                ImGui::CreateContext();
+                ImGuiIO& io = ImGui::GetIO();
+                io.IniFilename = nullptr;
+                io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+                ImGui_ImplWin32_Init(g_hwnd);
+                ImGui_ImplDX11_Init(g_dev, g_ctx);
+                create_rtv(sw);
+                g_orig_wndproc = (WNDPROC)SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, (LONG_PTR)WndProc);
+                g_imgui_ready = true;
+                log_line("imgui ready: hwnd=%p", (void*)g_hwnd);
+            }
+        }
+        if (!g_imgui_ready) return oPresent(sw, sync, flags);
+    }
+
+    DXGI_SWAP_CHAIN_DESC sd;
+    if (SUCCEEDED(sw->GetDesc(&sd))) {
+        if (!g_rtv || sd.BufferDesc.Width != g_rtv_w || sd.BufferDesc.Height != g_rtv_h) create_rtv(sw);
+    }
+
+    bool ins = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+    if (ins && !g_insert_prev) g_show_menu = !g_show_menu;
+    g_insert_prev = ins;
+    bool f11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+    if (f11 && !g_f11_prev) {
+        g_f11_prev = f11;
+        log_line("unload requested (F11)");
+        request_unload();
+        return oPresent(sw, sync, flags);
+    }
+    g_f11_prev = f11;
+
+    const int vks[8] = { VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8 };
+    for (int i = 0; i < 8; i++) {
+        bool d = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
+        if (d && !g_hotkey_prev[i]) {
+            switch (i) {
+                case 0: g_trainer.god_mode = !g_trainer.god_mode; log_line("hotkey F1: god_mode=%d", g_trainer.god_mode ? 1 : 0); break;
+                case 1: g_trainer.speed = fminf(10.0f, g_trainer.speed + 0.5f); log_line("hotkey F2: speed=%.2f", g_trainer.speed); break;
+                case 2: g_trainer.speed = fmaxf(1.0f, g_trainer.speed - 0.5f); log_line("hotkey F3: speed=%.2f", g_trainer.speed); break;
+                case 3: g_trainer.speed = 2.0f; log_line("hotkey F4: speed=2.00"); break;
+                case 4:
+                    g_trainer.ph_addr = 0; g_trainer.pm_inst = 0; g_trainer.mv_addr = 0;
+                    g_trainer.mv_has = false;
+                    g_trainer.di_addr = 0; g_trainer.di_has = false;
+                    g_trainer.dp_addr = 0; g_trainer.pickup_applied_collider = 0;
+                    log_line("hotkey F5: rescan");
+                    break;
+                case 5: g_trainer.interact = (g_trainer.interact > 1.0001f) ? 1.0f : 100.0f; log_line("hotkey F6: interact=%.0f", g_trainer.interact); break;
+                case 6: g_trainer.pickup = (g_trainer.pickup > 0.0f) ? 0.0f : 500.0f; log_line("hotkey F7: pickup=%.0f", g_trainer.pickup); break;
+                case 7: g_trainer.skip_chests = !g_trainer.skip_chests; log_line("hotkey F8: skip_chests=%d", g_trainer.skip_chests ? 1 : 0); break;
+            }
+        }
+        g_hotkey_prev[i] = d;
+    }
+
+    g_trainer.tick();
+
+    if (g_show_menu != g_menu_was_open) {
+        log_line("menu %s", g_show_menu ? "shown" : "hidden");
+        if (g_show_menu) {
+            for (int i = 0; i < 32; i++) {
+                int r = ShowCursor(TRUE);
+                g_cursor_restore_count++;
+                if (r >= 0) break;
+            }
+        } else {
+            for (int i = 0; i < g_cursor_restore_count; i++) ShowCursor(FALSE);
+            g_cursor_restore_count = 0;
+        }
+        g_menu_was_open = g_show_menu;
+    }
+    if (g_show_menu) ClipCursor(nullptr);
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::GetIO().MouseDrawCursor = false;
+    ImGui::NewFrame();
+    if (g_show_menu) draw_menu();
+    ImGui::Render();
+    if (g_rtv) {
+        g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    }
+    return oPresent(sw, sync, flags);
+}
+
+static void __fastcall hkDIUpdate(void* self, void* method) {
+    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+        init_il2cpp_api();
+        if (g_trainer.pause_on_menu) {
+            if (g_show_menu && !g_paused_by_menu) {
+                g_saved_timescale = read_time_scale();
+                write_time_scale(0.0f);
+                g_paused_by_menu = true;
+            } else if (!g_show_menu && g_paused_by_menu) {
+                write_time_scale(g_saved_timescale);
+                g_paused_by_menu = false;
+            }
+        } else if (g_paused_by_menu) {
+            write_time_scale(g_saved_timescale);
+            g_paused_by_menu = false;
+        }
+        g_trainer.main_thread_tick(self, GetTickCount64());
+    }
+    if (oDIUpdate) oDIUpdate(self, method);
+}
+
+static DWORD WINAPI unload_watcher(LPVOID) {
+    if (g_render_done_evt) WaitForSingleObject(g_render_done_evt, INFINITE);
+    else return 0;
+    if (g_present_target) MH_DisableHook(g_present_target);
+    if (g_resize_target) MH_DisableHook(g_resize_target);
+    if (g_diupdate_target) MH_DisableHook(g_diupdate_target);
+    if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
+    if (g_scan_thread) {
+        WaitForSingleObject(g_scan_thread, 7000);
+        CloseHandle(g_scan_thread);
+        g_scan_thread = nullptr;
+    }
+    if (g_scan_stop_evt) { CloseHandle(g_scan_stop_evt); g_scan_stop_evt = nullptr; }
+    MH_Uninitialize();
+    Sleep(250);
+    log_line("overlay unloaded (F11/external)");
+    FreeLibraryAndExitThread(g_hmod, 0);
+    return 0;
+}
+
+static DWORD WINAPI init_thread(LPVOID) {
+    g_ext_unload_evt = CreateEventW(nullptr, TRUE, FALSE, UNLOAD_EVENT_NAME);
+    if (g_ext_unload_evt) ResetEvent(g_ext_unload_evt);
+
+    g_ga = (uintptr_t)GetModuleHandleW(L"GameAssembly.dll");
+    log_line("init: GameAssembly base=0x%llx", (unsigned long long)g_ga);
+    if (!g_ga) return 0;
+
+    // 1) Safety guard FIRST (fail-closed: cheats stay disabled unless guard succeeds).
+    install_guard();
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"MbOverlayDummyFull";
+    RegisterClassExW(&wc);
+    HWND w = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 16, 16, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!w) { log_line("init: dummy window failed"); return 0; }
+    DXGI_SWAP_CHAIN_DESC sd{};
+    sd.BufferCount = 1;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = w;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    ID3D11Device* ddev = nullptr;
+    ID3D11DeviceContext* dctx = nullptr;
+    IDXGISwapChain* dswap = nullptr;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+                                               D3D11_SDK_VERSION, &sd, &dswap, &ddev, nullptr, &dctx);
+    if (FAILED(hr) || !dswap) {
+        log_line("init: D3D11CreateDeviceAndSwapChain failed hr=0x%08lx", (unsigned long)hr);
+        DestroyWindow(w);
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        return 0;
+    }
+    void** vt = *(void***)dswap;
+    g_present_target = vt[8];
+    g_resize_target = vt[13];
+    dswap->Release();
+    if (dctx) dctx->Release();
+    if (ddev) ddev->Release();
+    DestroyWindow(w);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+
+    if (MH_Initialize() != MH_OK) { log_line("init: MH_Initialize failed"); return 0; }
+    MH_STATUS s1 = MH_CreateHook(g_present_target, (LPVOID)&hkPresent, (LPVOID*)&oPresent);
+    MH_STATUS s2 = MH_CreateHook(g_resize_target, (LPVOID)&hkResizeBuffers, (LPVOID*)&oResizeBuffers);
+    g_diupdate_target = (LPVOID)(g_ga + Off::DI_UPDATE_RVA);
+    MH_STATUS s3 = MH_CreateHook(g_diupdate_target, (LPVOID)&hkDIUpdate, (LPVOID*)&oDIUpdate);
+    MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
+    log_line("init: hooks present=%d resize=%d diupdate=%d enable=%d guard=%d",
+             (int)s1, (int)s2, (int)s3, (int)s4, g_guard_ok ? 1 : 0);
+    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s4 != MH_OK) {
+        log_line("init: hook install failed; cleaning up");
+        MH_DisableHook(MH_ALL_HOOKS);
+        MH_Uninitialize();
+        return 0;
+    }
+
+    g_render_done_evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE uw = CreateThread(nullptr, 0, unload_watcher, nullptr, 0, nullptr);
+    if (uw) CloseHandle(uw);
+
+    g_scan_stop_evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (g_scan_stop_evt) {
+        g_scan_thread = CreateThread(nullptr, 0, scanner_thread, nullptr, 0, nullptr);
+    }
+    return 0;
+}
+
+BOOL APIENTRY DllMain(HMODULE hmod, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_hmod = hmod;
+        DisableThreadLibraryCalls(hmod);
+        HANDLE th = CreateThread(nullptr, 0, init_thread, nullptr, 0, nullptr);
+        if (th) CloseHandle(th);
+    }
+    return TRUE;
+}
