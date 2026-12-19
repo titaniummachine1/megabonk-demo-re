@@ -21,7 +21,6 @@ not know (see `megabonk_profiles.py`).
    * unknown hash → **refuse** (`exit 2`): a game update changed the layout; old offsets would
      corrupt the process.
    * known hash but not in `SUPPORTED_OFFSETS` -> **refuse** with "no verified offsets for this build yet".
-     with "no verified offsets for this build yet".
    * known + supported -> attach and use that profile's offsets (`megabonk_offsets.py` for demo, `megabonk_offsets_full.py` for full 1.0.69).
 
 Full 1.0.69 offsets (`megabonk_offsets_full.py`): class slots were read from the live `.data`
