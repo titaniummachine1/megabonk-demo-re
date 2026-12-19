@@ -8,7 +8,7 @@ not know (see `megabonk_profiles.py`).
 | Branch  | Game build | Executable | GameAssembly.dll SHA-256 | Status |
 |---------|------------|------------|--------------------------|--------|
 | `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | verified offsets, tested live |
-| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | **handshake + metadata layer only; full offsets still being derived — full build is refused until then** |
+| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach + safety guard verified against full build (in-match verification pending) |
 | `main`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | frozen mirror of the original demo release |
 
 ## How the trainer decides
@@ -20,13 +20,18 @@ not know (see `megabonk_profiles.py`).
 3. Looks the hash up in `PROFILES`.
    * unknown hash → **refuse** (`exit 2`): a game update changed the layout; old offsets would
      corrupt the process.
-   * known hash but not in `SUPPORTED_OFFSETS` (e.g. `full_1_0_69` on `latest` today) → **refuse**
+   * known hash but not in `SUPPORTED_OFFSETS` -> **refuse** with "no verified offsets for this build yet".
      with "no verified offsets for this build yet".
-   * known + supported → attach and use that profile's offsets.
+   * known + supported -> attach and use that profile's offsets (`megabonk_offsets.py` for demo, `megabonk_offsets_full.py` for full 1.0.69).
 
-`SUPPORTED_OFFSETS` gains `full_1_0_69` only after its RVAs are derived from the 1.0.69
-`GameAssembly.dll` and verified live (per-method: `PlayerHealth::Damage`, movement floats,
-pickup call sites, chest vtable slot, interaction range, Potato flags).
+Full 1.0.69 offsets (`megabonk_offsets_full.py`): class slots were read from the live `.data`
+(all except `PlayerMovementValues`, which is learned from the `movementValues` object), field
+offsets from runtime `FieldInfo`, method RVAs from the metadata `methodPointers` map:
+`PlayerHealth::Damage` `0x428220`, `PlayerMovement` slot `0x2f6d670` / `movementValues +0x1b0`,
+`PlayerHealth` slot `0x2f6d478` (`hp +0x10`, `maxHp +0x14`), `Potato` slot `0x2f6fc78`,
+`DetectInteractables` slot `0x2f8ca60` (`range +0x20`, `mask +0x24`, `current +0x28`),
+pickup hook call sites `0x33389f`/`0x3338f3` -> `PlayerStats::GetStat` `0x42b6a0` (cave `0x3492e0`),
+chest vtable `K+0x1a8` `CanInteract 0x452bd0` -> `CanAfford 0x452b00` (cave `0x34b4d0`).
 
 ## Safety guard (default ON, fail-closed)
 

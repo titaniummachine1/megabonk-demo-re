@@ -57,7 +57,7 @@ def exe_dir(pid):
         k32.CloseHandle(h)
 
 
-SUPPORTED_OFFSETS = ("demo_0_6_1b",)  # profiles with verified offsets in megabonk_offsets.py
+SUPPORTED_OFFSETS = ("demo_0_6_1b", "full_1_0_69")  # profiles with verified offsets
 
 
 def identify(pid, require_supported=True):

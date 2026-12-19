@@ -101,6 +101,35 @@ from megabonk_offsets import (
     SLM_UPLOAD_SCORE_RVA,
 )
 
+# Names of the offset constants that differ per build profile.
+_PROFILE_OFFSET_NAMES = (
+    "GAME_EXE", "SLOT_PLAYER_MOVEMENT", "SLOT_PLAYER_MOVEMENT_VALUES", "SLOT_PLAYER_HEALTH",
+    "SLOT_POTATO", "POTATO_FLAGS", "POTATO_IS_RUNNING", "KLASS_STATIC_FIELDS",
+    "PM_STATIC_INSTANCE", "PM_MOVEMENT_VALUES", "PMV_MOVE_SPEED", "PMV_MAX_RUN_SPEED",
+    "PMV_SLIDE_FORCE", "PH_HP", "PH_MAX_HP", "PH_OVERHEAL", "DAMAGE_RVA", "DAMAGE_PATCH",
+    "SLOT_DETECT_INTERACTABLES", "DI_CACHED_PTR", "DI_RANGE", "DI_LAYER_MASK",
+    "DI_CURRENT_INTERACTABLE", "PICKUP_GETSTAT_CALL_RVAS", "PICKUP_GETSTAT_RVA",
+    "PICKUP_CODE_CAVE_RVA", "PICKUP_CODE_CAVE_SIZE", "PICKUP_RADIUS_DEFAULT",
+    "CHEST_CLASS_NAME", "CHEST_CLASS_NAMESPACE", "CHEST_VTABLE_CANINTERACT_PTR",
+    "CHEST_VTABLE_CANINTERACT_INFO", "BASEINTERACTABLE_CANINTERACT_RVA", "CHEST_CANAFFORD_RVA",
+    "CHEST_FILTER_CODE_CAVE_RVA", "CHEST_FILTER_CODE_CAVE_SIZE", "UPLOAD_SCORE_RVA",
+    "SLM_UPLOAD_SCORE_RVA",
+)
+_OFFSET_MODULE_BY_PROFILE = {
+    "demo_0_6_1b": "megabonk_offsets",
+    "full_1_0_69": "megabonk_offsets_full",
+}
+
+
+def load_offsets_for_profile(profile_key):
+    """Bind module-level offset globals to the offsets module for the attached build."""
+    import importlib
+    mod = importlib.import_module(_OFFSET_MODULE_BY_PROFILE.get(profile_key, "megabonk_offsets"))
+    g = globals()
+    for name in _PROFILE_OFFSET_NAMES:
+        g[name] = getattr(mod, name)
+    return mod
+
 # Safety guard ("anti-snitch"): leaderboard upload kill-switch + anti-cheat/mod-loader detection
 # neutralisation are implemented per build profile in megabonk_guard.py.  Default ON and
 # fail-closed: if the guard cannot be installed the trainer refuses to attach.
@@ -420,7 +449,7 @@ class Trainer:
     def resolve_classes(self):
         if not self.pm_klass:
             self.pm_klass = self.g.resolve_class(SLOT_PLAYER_MOVEMENT, "PlayerMovement")
-        if not self.pmv_klass:
+        if not self.pmv_klass and SLOT_PLAYER_MOVEMENT_VALUES:
             self.pmv_klass = self.g.resolve_class(SLOT_PLAYER_MOVEMENT_VALUES, "PlayerMovementValues")
         if not self.ph_klass:
             self.ph_klass = self.g.resolve_class(SLOT_PLAYER_HEALTH, "PlayerHealth")
@@ -430,11 +459,11 @@ class Trainer:
                 self.potato_static = self.g.u64(self.potato_klass + KLASS_STATIC_FIELDS)
         if not self.di_klass:
             self.di_klass = self.g.resolve_class(SLOT_DETECT_INTERACTABLES, "DetectInteractables")
-        return bool(self.pm_klass and self.pmv_klass and self.ph_klass)
+        return bool(self.pm_klass and self.ph_klass and (self.pmv_klass or not SLOT_PLAYER_MOVEMENT_VALUES))
 
     # -- instances --------------------------------------------------------------
     def find_movement(self):
-        if not self.pm_klass or not self.pmv_klass:
+        if not self.pm_klass:
             return False
         static = self.g.u64(self.pm_klass + KLASS_STATIC_FIELDS)
         if not static:
@@ -445,9 +474,21 @@ class Trainer:
             self.mv_addr = None
             return False
         mv = self.g.u64(inst + PM_MOVEMENT_VALUES)
-        if not mv or self.g.u64(mv) != self.pmv_klass:
+        if not mv:
             self.mv_addr = None
             return False
+        mv_klass = self.g.u64(mv)
+        if self.pmv_klass:
+            if mv_klass != self.pmv_klass:
+                self.mv_addr = None
+                return False
+        else:
+            # full 1.0.69 has no static slot for PlayerMovementValues in the main menu;
+            # validate/learn its Il2CppClass* from the live movementValues object instead.
+            if self.g.klass_name(mv_klass) != "PlayerMovementValues":
+                self.mv_addr = None
+                return False
+            self.pmv_klass = mv_klass
         self.pm_inst = inst
         self.mv_addr = mv
         return True
@@ -965,6 +1006,9 @@ def diag(game):
                            ("PlayerMovementValues", SLOT_PLAYER_MOVEMENT_VALUES, "PlayerMovementValues"),
                            ("PlayerHealth", SLOT_PLAYER_HEALTH, "PlayerHealth"),
                            ("DetectInteractables", SLOT_DETECT_INTERACTABLES, "DetectInteractables")):
+        if not rva:
+            print(f"slot {name:22s}: no static slot on this build (resolved from live object at runtime)")
+            continue
         raw = game.read_slot_raw(rva)
         klass = tr.g.resolve_class(rva, exp)
         print(f"slot {name:22s} rva {rva:#x}: raw={raw:#x} " +
@@ -1055,6 +1099,7 @@ def _run_gui(trainer, pid, game, args):
                     pass
                 try:
                     nkey, nprof, nga_path = attach_profile(cur_pid, require_supported=True)
+                    load_offsets_for_profile(nkey)
                     ng = Game(cur_pid)
                     ng.profile_key = nkey
                     ng.exe_dir = os.path.dirname(nga_path)
@@ -1329,6 +1374,7 @@ def main():
         print("REFUSING TO ATTACH:")
         print(e)
         return 2
+    load_offsets_for_profile(prof_key)
     game = Game(pid)
     game.profile_key = prof_key
     game.exe_dir = os.path.dirname(ga_path)
