@@ -7,10 +7,16 @@ leaderboard serialization and validation logic, and the progression formulas fou
 
 ## What is in this repository
 
+- `megabonk_trainer.py` — external Python trainer (menu/hotkeys, console mode, diagnostics).
+- `megabonk_offsets.py` — class slots, struct offsets, RVAs, constants.
+- `native/overlay.cpp` — native C++ D3D11/ImGui in-game overlay source (MinHook hooks, menu, automation).
+- `native/build.ps1`, `native/inject.py`, `native/megabonk_offsets.h` — MinGW build script, LoadLibrary injector/unload signal, C++ offsets header.
+- `native/probe*.cpp`, `native/probe_chest.cpp` — exploration/probe source snapshots.
+- `third_party/` — Dear ImGui and MinHook sources used by the build script.
 - `docs/OFFSETS.md` â€” detailed offset & structure reference with live-verified evidence notes.
 - `docs/REVERSE_ENGINEERING.md` â€” architecture notes: leaderboard networking, validation, run
   telemetry (`Potato`), and progression formulas.
-- `tools/` â€” read-only research helpers: Capstone disassembler with call/string annotations,
+- `tools/` â€” research helpers: Capstone disassembler with call/string annotations,
   IL2CPP metadata browser, and live memory probe.
 - `rea/disasm-*.txt` â€” saved disassembly evidence for the methods referenced in the docs.
 - `rea/il2cpp-linked.json` — generated IL2CPP metadata/method-address link table used by the tools.
@@ -38,11 +44,11 @@ leaderboard serialization and validation logic, and the progression formulas fou
 
 ## Scope / omissions
 
-This repository is **research notes and read-only tooling only**. It intentionally does not
-include cheat/trainer implementations, injection or automation code, memory-patching payloads,
-leaderboard upload tooling, account/Steam identifiers, or leaderboard entry datasets. The saved
-disassemblies and offsets are for interoperability research and documentation of the demo's
-client-side systems.
+The repository includes the local trainer, native overlay source, injection/build helpers and
+research tooling. It intentionally **excludes** arbitrary leaderboard-entry upload payloads or
+scripts, account/Steam identifiers, leaderboard entry datasets, local logs/settings, and
+compiled binaries/DLLs. The trainer/overlay are for local single-player experimentation and
+interoperability research on the demo.
 
 ## Tools
 

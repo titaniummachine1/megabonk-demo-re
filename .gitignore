@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+native/obj/
+native/*.dll
+native/*.o
+native/*.log
+native/overlay_settings.txt
