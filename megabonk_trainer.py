@@ -48,10 +48,13 @@ Hotkeys (global, while the trainer runs):
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import os
 import struct
 import sys
 import threading
 import time
+
+import megabonk_guard
 
 # ----------------------------------------------------------------------------
 # Offsets: single source of truth lives in megabonk_offsets.py
@@ -98,11 +101,11 @@ from megabonk_offsets import (
     SLM_UPLOAD_SCORE_RVA,
 )
 
-# Leaderboard upload kill-switch (default ON): patch every Steam upload entry point to `ret`
-# so a run can never reach SteamUserStats while the trainer is attached.
-# Demo RVAs come from megabonk_offsets; the existing-check + original-byte restore is done like god mode.
+# Safety guard ("anti-snitch"): leaderboard upload kill-switch + anti-cheat/mod-loader detection
+# neutralisation are implemented per build profile in megabonk_guard.py.  Default ON and
+# fail-closed: if the guard cannot be installed the trainer refuses to attach.
 UPLOAD_PATCH = b"\xC3"
-UPLOAD_PATCH_RVAS_DEFAULT = (UPLOAD_SCORE_RVA, SLM_UPLOAD_SCORE_RVA)
+UPLOAD_PATCH_RVAS_DEFAULT = (UPLOAD_SCORE_RVA, SLM_UPLOAD_SCORE_RVA)  # legacy demo defaults (kept for reference)
 
 # ----------------------------------------------------------------------------
 # Win32 plumbing
@@ -339,17 +342,36 @@ class Game:
 
 class Trainer:
     def __init__(self, game, god_mode=True, speed=2.0, hotkeys=True, interact=100.0,
-                 pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True, no_upload=True):
+                 pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True, no_upload=True,
+                 profile_key=None):
         self.g = game
         self.god_mode = god_mode
         self.speed = max(1.0, float(speed))
         self.interact = max(1.0, float(interact))
         self.pickup = max(0.0, float(pickup))
         self.skip_chests = bool(skip_chests)
-        self.no_upload = bool(no_upload)     # kill-switch: block Steam leaderboard uploads
+        self.no_upload = bool(no_upload)     # kill-switch: block uploads + anti-snitch
         self.hotkeys = hotkeys
-        self._upload_orig = None             # {rva: original bytes}
+        self.profile_key = profile_key or getattr(game, "profile_key", None)
+        self.exe_dir = getattr(game, "exe_dir", None)
+        self._upload_orig = None             # legacy field (kept for compatibility)
         self.upload_blocked = False
+        self.guard = None
+        self.guard_error = None
+        # Fail-closed safety guard: installs BEFORE any cheat patch.  If it cannot be installed
+        # the trainer refuses to attach (raise) unless no_upload was explicitly disabled.
+        if self.no_upload:
+            if not self.profile_key:
+                raise RuntimeError("safety guard: build profile unknown (refusing to attach)")
+            guard = megabonk_guard.SafetyGuard(game, self.profile_key, self.exe_dir)
+            if not guard.install():
+                raise RuntimeError("safety guard failed (refusing to attach): " + "; ".join(guard.errors))
+            self.guard = guard
+            self.upload_blocked = guard.active
+            self.guard_error = None
+            if guard.warnings:
+                print("[guard] warnings: " + "; ".join(guard.warnings))
+            print("[guard] " + guard.summary())
 
         self.pm_klass = None
         self.pmv_klass = None
@@ -511,37 +533,59 @@ class Trainer:
             self.g.write_exec(self.g.ga_base + DAMAGE_RVA, self.damage_orig)
         self.damage_patched = False
 
-    # -- leaderboard upload kill-switch --------------------------------------
+    # -- leaderboard upload / anti-snitch kill-switch --------------------------
     def apply_no_upload(self):
-        """Patch every Steam leaderboard upload entry point to `ret` (0xC3) while no_upload is on.
-        This makes the game's own upload path a no-op: no score/details ever reach SteamUserStats."""
+        """Re-assert the safety guard patches (upload kill-switch + Sus anti-snitch)."""
         if not self.no_upload:
             self.unpatch_no_upload()
             return
-        if self.upload_blocked:
-            return
-        origs = {}
-        for rva in UPLOAD_PATCH_RVAS_DEFAULT:
-            addr = self.g.ga_base + rva
-            cur = self.g.read(addr, 1)
-            if cur is None:
-                continue
-            if cur == UPLOAD_PATCH:
-                continue            # already ret (e.g. patched earlier)
-            if cur[0] == 0xCC:      # padding, not code - do not touch
-                continue
-            if self.g.write_exec(addr, UPLOAD_PATCH):
-                origs[rva] = cur
-        if origs:
-            self._upload_orig = origs
-            self.upload_blocked = True
+        if self.guard is None:
+            if not self.profile_key:
+                return
+            g = megabonk_guard.SafetyGuard(self.g, self.profile_key, self.exe_dir)
+            if not g.install():
+                self.guard_error = "; ".join(g.errors)
+                print("[guard] install failed:", self.guard_error)
+                return
+            self.guard = g
+            if g.warnings:
+                print("[guard] warnings: " + "; ".join(g.warnings))
+            print("[guard] " + g.summary())
+        else:
+            ok = self.guard.verify()
+            if not ok:
+                print("[guard] WARNING: failed to re-assert one or more safety patches")
+        self.upload_blocked = bool(self.guard and self.guard.active)
 
     def unpatch_no_upload(self):
-        if self._upload_orig:
-            for rva, orig in self._upload_orig.items():
-                self.g.write_exec(self.g.ga_base + rva, orig)
+        if self.guard is not None:
+            self.guard.restore()
         self._upload_orig = None
         self.upload_blocked = False
+
+    def set_guard_enabled(self, enabled):
+        """Menu F9 toggle.  Turning it on re-installs and verifies; turning it off restores."""
+        enabled = bool(enabled)
+        if enabled:
+            self.no_upload = True
+            if self.guard is None:
+                if not self.profile_key:
+                    self.no_upload = False
+                    return False, "no build profile for guard"
+                g = megabonk_guard.SafetyGuard(self.g, self.profile_key, self.exe_dir)
+                if not g.install():
+                    self.no_upload = False
+                    return False, "; ".join(g.errors)
+                self.guard = g
+            else:
+                if not self.guard.install():
+                    self.no_upload = False
+                    return False, "; ".join(self.guard.errors)
+            self.upload_blocked = self.guard.active
+            return True, self.guard.summary()
+        self.no_upload = False
+        self.unpatch_no_upload()
+        return True, "OFF"
 
     # -- pickup radius (DetectPickups -> SphereCollider.set_radius) --------------
     @staticmethod
@@ -819,10 +863,11 @@ class Trainer:
             self.skip_chests = not self.skip_chests
             print(f"[hotkey] skip unaffordable chests = {'ON' if self.skip_chests else 'OFF'}")
         if self._pressed(0x78):       # F9
-            self.no_upload = not self.no_upload
-            if not self.no_upload:
-                self.unpatch_no_upload()
-            print(f"[hotkey] block leaderboard uploads = {'ON' if self.no_upload else 'OFF'}")
+            ok, msg = self.set_guard_enabled(not self.no_upload)
+            if not ok:
+                print("[hotkey] guard enable failed:", msg)
+            print(f"[hotkey] block leaderboard uploads + anti-snitch = "
+                  f"{'ON (' + msg + ')' if self.no_upload else 'OFF'}")
         if self._pressed(0x79):       # F10
             return True
         return False
@@ -852,7 +897,12 @@ class Trainer:
                 parts.append("interact ?")
         parts.append(f"pickup={self.pickup:g}" + (" [on]" if self.pickup_patched else " [off]"))
         parts.append(f"skipchests={'ON' if self.chest_patched else ('off' if not self.skip_chests else 'wait')}")
-        parts.append(f"upload={'BLOCKED' if self.upload_blocked else ('armed' if self.no_upload else 'off')}")
+        if self.no_upload and self.guard is not None and self.guard.active:
+            parts.append("uploads=BLOCKED" + ("+anti-snitch" if self.guard.anticheat_covered else ""))
+        elif self.no_upload:
+            parts.append("uploads=UNPROTECTED")
+        else:
+            parts.append("uploads=allowed(guard off)")
         if self.potato_static:
             flags = self.g.u32(self.potato_static + POTATO_FLAGS)
             running = self.g.u32(self.potato_static + POTATO_IS_RUNNING)
@@ -908,7 +958,8 @@ class Trainer:
 
 
 def diag(game):
-    tr = Trainer(game, god_mode=False, speed=1.0, hotkeys=False, interact=1.0, pickup=0.0, skip_chests=False)
+    tr = Trainer(game, god_mode=False, speed=1.0, hotkeys=False, interact=1.0, pickup=0.0, skip_chests=False,
+                 no_upload=False)
     print("GameAssembly base:", hex(game.ga_base))
     for name, rva, exp in (("PlayerMovement", SLOT_PLAYER_MOVEMENT, "PlayerMovement"),
                            ("PlayerMovementValues", SLOT_PLAYER_MOVEMENT_VALUES, "PlayerMovementValues"),
@@ -1003,15 +1054,18 @@ def _run_gui(trainer, pid, game, args):
                 except Exception:
                     pass
                 try:
+                    nkey, nprof, nga_path = attach_profile(cur_pid, require_supported=True)
                     ng = Game(cur_pid)
+                    ng.profile_key = nkey
+                    ng.exe_dir = os.path.dirname(nga_path)
                     nt = Trainer(ng, god_mode=tr.god_mode, speed=tr.speed, hotkeys=tr.hotkeys,
                                  interact=tr.interact, pickup=tr.pickup, skip_chests=tr.skip_chests,
-                                 no_upload=tr.no_upload)
+                                 no_upload=tr.no_upload, profile_key=nkey)
                     holder["trainer"] = nt
                     holder["game"] = ng
                     holder["pid"] = cur_pid
                     holder["err"] = None
-                    print(f"reattached to new game pid {cur_pid}")
+                    print(f"reattached to new game pid {cur_pid} ({nprof['label']})")
                 except Exception as e:
                     holder["err"] = f"attach failed: {e}"
                     time.sleep(1.0)
@@ -1141,11 +1195,18 @@ def _run_gui(trainer, pid, game, args):
     upload_var = tk.BooleanVar(value=trainer.no_upload)
 
     def on_upload():
-        T().no_upload = bool(upload_var.get())
-        if not T().no_upload:
-            T().unpatch_no_upload()
+        want = bool(upload_var.get())
+        tr = T()
+        ok, msg = tr.set_guard_enabled(want)
+        if not ok:
+            # Fail-closed: if the guard cannot be installed, keep the box checked and show error.
+            holder["err"] = f"SAFETY GUARD FAILED: {msg}"
+            upload_var.set(bool(tr.no_upload))
+        else:
+            holder["err"] = None
+            print(f"[menu] safety guard {'ON: ' + msg if tr.no_upload else 'OFF (uploads allowed!)'}")
 
-    ttk.Checkbutton(frm, text="BLOCK leaderboard uploads — safety kill-switch  (F9)",
+    ttk.Checkbutton(frm, text="BLOCK leaderboard uploads + mod-detection anti-snitch  (F9)",
                     variable=upload_var, command=on_upload).pack(anchor="w", pady=(12, 0))
 
     btns = ttk.Frame(frm)
@@ -1269,6 +1330,8 @@ def main():
         print(e)
         return 2
     game = Game(pid)
+    game.profile_key = prof_key
+    game.exe_dir = os.path.dirname(ga_path)
     print(f"Attached to {prof['label']} (profile {prof_key}) pid={pid}, GameAssembly base={game.ga_base:#x}")
 
     if args.diag:
@@ -1278,15 +1341,22 @@ def main():
             game.close()
         return 0
 
-    trainer = Trainer(game, god_mode=not args.no_health, speed=args.speed,
-                      hotkeys=not args.no_hotkeys, interact=args.interact, pickup=args.pickup,
-                      skip_chests=not args.no_skip_chests, no_upload=no_upload)
+    try:
+        trainer = Trainer(game, god_mode=not args.no_health, speed=args.speed,
+                          hotkeys=not args.no_hotkeys, interact=args.interact, pickup=args.pickup,
+                          skip_chests=not args.no_skip_chests, no_upload=no_upload, profile_key=prof_key)
+    except RuntimeError as e:
+        print("REFUSING TO ATTACH:")
+        print(e)
+        game.close()
+        return 2
+    guard_txt = trainer.guard.summary() if trainer.guard is not None else "OFF (--allow-upload)"
     print(f"god mode={'ON' if trainer.god_mode else 'OFF'}  speed=x{trainer.speed:g}  "
           f"interact=x{trainer.interact:g}  pickup={trainer.pickup:g}  "
-          f"skip_chests={'ON' if trainer.skip_chests else 'OFF'}  "
-          f"upload={'BLOCKED' if trainer.no_upload else 'allowed'}")
+          f"skip_chests={'ON' if trainer.skip_chests else 'OFF'}")
+    print(f"SAFETY GUARD: uploads/anti-snitch = {guard_txt}")
     print("Hotkeys: F1 god | F2 speed+ | F3 speed- | F4 x2 | F5 rescan | F6 interact x100/off | "
-          "F7 pickup 500/off | F8 skip unaffordable chests | F10/Ctrl+C quit")
+          "F7 pickup 500/off | F8 skip unaffordable chests | F9 block uploads/anti-snitch | F10/Ctrl+C quit")
 
     if not args.no_menu and not args.diag:
         return _run_gui(trainer, pid, game, args)
