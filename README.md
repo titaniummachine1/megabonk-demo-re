@@ -7,14 +7,13 @@ leaderboard serialization and validation logic, and the progression formulas fou
 
 ## What is in this repository
 
-- `megabonk_offsets.py` â€” single source of truth for class slots, struct offsets, field constants,
-  enum values, method RVAs and reference floats used by the tooling.
 - `docs/OFFSETS.md` â€” detailed offset & structure reference with live-verified evidence notes.
 - `docs/REVERSE_ENGINEERING.md` â€” architecture notes: leaderboard networking, validation, run
   telemetry (`Potato`), and progression formulas.
 - `tools/` â€” read-only research helpers: Capstone disassembler with call/string annotations,
-  IL2CPP metadata browser, live memory probe, delegate mapping helpers.
+  IL2CPP metadata browser, and live memory probe.
 - `rea/disasm-*.txt` â€” saved disassembly evidence for the methods referenced in the docs.
+- `rea/il2cpp-linked.json` — generated IL2CPP metadata/method-address link table used by the tools.
 
 ## Highlights
 
