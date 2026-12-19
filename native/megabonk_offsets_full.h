@@ -42,6 +42,46 @@ constexpr uintptr_t DI_CURRENT_INTERACTABLE = 0x28;
 constexpr uintptr_t DI_UPDATE_RVA           = 0x4526A0;   // DetectInteractables::Update (main-thread hook)
 constexpr uint32_t  EXPECTED_DI_MASK_BITS   = 0x1200u;    // full mask is 0x21200; require core bits
 
+// Interactable vtable slots (same IL2CPP class layout as demo; verified in full FixedUpdate/TryInteract):
+//   [klass+0x178] Interact fn, [klass+0x180] Interact MethodInfo*
+//   [klass+0x1A8] CanInteract fn, [klass+0x1B0] CanInteract MethodInfo*
+constexpr uintptr_t DI_VTABLE_INTERACT_PTR     = 0x178;
+constexpr uintptr_t DI_VTABLE_INTERACT_INFO    = 0x180;
+constexpr uintptr_t DI_VTABLE_CANINTERACT_PTR  = 0x1A8;
+constexpr uintptr_t DI_VTABLE_CANINTERACT_INFO = 0x1B0;
+
+// Auto-collect free interactables (same mechanism as DetectInteractables::FixedUpdate):
+//   Physics.OverlapSphere(pos, radius, mask, 0) -> Collider[]; each Collider.get_gameObject() ->
+//   GameObject.GetComponent<BaseInteractable>() -> virtual CanInteract/Interact.
+constexpr uintptr_t PHYSICS_OVERLAP_SPHERE_RVA            = 0x2328060; // UnityEngine.Physics::OverlapSphere
+constexpr uintptr_t GET_COMPONENT_BASEINTERACTABLE_RVA    = 0x723930;  // GameObject.GetComponent<BaseInteractable>() body
+constexpr uintptr_t GET_COMPONENT_MI_SLOT_RVA             = 0x2F8DDF0; // metadata usage slot -> MethodInfo*
+constexpr uintptr_t COMPONENT_GET_TRANSFORM_RVA           = 0x22A7190; // UnityEngine.Component::get_transform
+constexpr uintptr_t COMPONENT_GET_GAMEOBJECT_RVA          = 0x22A7010; // UnityEngine.Component::get_gameObject
+constexpr uintptr_t TRANSFORM_GET_POSITION_RVA            = 0x22DAF00; // UnityEngine.Transform::get_position (sret rcx, this rdx, mi r8)
+constexpr uintptr_t IL2CPP_INIT_METHOD_RVA                = 0x2696C0;  // il2cpp_codegen_initialize_method(usage_slot*)
+
+// Enemy no-clip: Physics.IgnoreLayerCollision(Player, Enemy, true) - the same call the game makes
+// during damage i-frames (MyPlayer::OnDamage). Stops enemies from colliding with / pushing the
+// player. Layer indices come from UnityEngine.LayerMask::NameToLayer on managed strings.
+constexpr uintptr_t LAYERMASK_NAMETOLAYER_RVA     = 0x22ACDD0; // UnityEngine.LayerMask::NameToLayer(string, mi)
+constexpr uintptr_t IGNORE_LAYER_COLLISION_RVA    = 0x2327610; // UnityEngine.Physics::IgnoreLayerCollision(int, int, bool, mi)
+constexpr uintptr_t IL2CPP_STRING_NEW_RVA         = 0x2C4580;  // il2cpp_string_new(const char*) export
+
+// Verified Interact RVAs of the free / auto-collectable interactable classes (full 1.0.69).
+constexpr uintptr_t POT_INTERACT_RVA            = 0x472340; // Assets.Scripts.Inventory__Items__Pickups.Interactables.InteractablePot
+constexpr uintptr_t BANANARANG_INTERACT_RVA     = 0x4C4ED0; // InteractableBananarang
+constexpr uintptr_t SHRINE_MAGNET_INTERACT_RVA  = 0x4CEFC0; // InteractableShrineMagnet (PickupAllXp)
+constexpr uintptr_t SHRINE_MOAI_INTERACT_RVA    = 0x4CF1C0; // InteractableShrineMoai (Moai upgrade encounter)
+constexpr uintptr_t TUMBLEWEED_INTERACT_RVA     = 0x4D0020; // InteractableTumbleWeed (silver)
+constexpr uintptr_t GIFT_INTERACT_RVA           = 0x4CB730; // InteractableGift
+constexpr uintptr_t CAGEKEY_INTERACT_RVA        = 0x4C5F30; // InteractableCageKey (adds key item)
+constexpr uintptr_t BOOMBOX_INTERACT_RVA        = 0x4C5090; // InteractableBoombox
+constexpr uintptr_t UNLOCK_INTERACT_RVA         = 0x4D0850; // InteractableUnlock (weapon/tome/item unlock pedestal)
+constexpr uintptr_t CAGE_INTERACT_RVA           = 0x4C60F0; // InteractableCage (CanInteract checks HasKey)
+constexpr const char* POT_CLASS_NS              = "Assets.Scripts.Inventory__Items__Pickups.Interactables";
+constexpr const char* POT_CLASS_NAME            = "InteractablePot";
+
 // Potato (run stats)
 constexpr uintptr_t POTATO_FLAGS      = 0x08;
 constexpr uintptr_t POTATO_IS_RUNNING = 0x6C;

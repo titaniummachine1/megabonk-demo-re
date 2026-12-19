@@ -2,7 +2,7 @@
 // Build: native/build_full.ps1 (MinGW-w64 g++). Inject: python native/inject.py native/megabonk_overlay_full.dll
 // Unload: F11 in game, or `python native/inject.py --unload`.
 //
-// Keys: INSERT = show/hide overlay, F1..F8 = trainer hotkeys, F11 = unload & restore cheats.
+// Keys: INSERT = show/hide overlay, F1..F10 = trainer hotkeys, F11 = unload & restore cheats.
 // Safety guard (upload kill-switch + Sus anti-snitch) is installed FIRST and intentionally stays
 // patched after overlay unload (persists until game restart).
 
@@ -428,11 +428,28 @@ struct Trainer {
     float pickup = 500.0f;
     bool  skip_chests = true;
     bool  pause_on_menu = false;
+    bool  auto_freebies = true;   // auto-collect free interactables (pots, shrines, keys, ...)
+    bool  enemy_noclip = true;    // disable Player<->Enemy collision (enemies don't push/hit by contact)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
     uintptr_t potato_static = 0;
     uint64_t last_chest_class_scan = 0;
+
+    // auto-collect freebies classes + bookkeeping
+    uintptr_t fb_pot = 0, fb_banana = 0, fb_magnet = 0, fb_moai = 0, fb_tumble = 0;
+    uintptr_t fb_gift = 0, fb_cagekey = 0, fb_boombox = 0, fb_unlock = 0, fb_cage = 0;
+    bool freebie_class_logged[10] = {};
+    uintptr_t freebie_recent[64] = {};
+    int freebie_recent_i = 0;
+    uint64_t last_freebie_scan = 0;
+    uint64_t last_freebie_class_scan = 0;
+    int freebies_collected = 0;
+    int freebie_log_budget = 40;
+
+    // enemy no-clip bookkeeping
+    int  layer_player = -1, layer_enemy = -1;
+    bool noclip_active = false;
 
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
@@ -482,7 +499,8 @@ struct Trainer {
             for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
         };
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
-        mix(&skip_chests, 1); mix(&pause_on_menu, 1);
+        mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
+        mix(&enemy_noclip, 1);
         return h;
     }
 
@@ -501,17 +519,21 @@ struct Trainer {
             else if (!strcmp(key, "pickup")) pickup = fminf(2000.0f, fmaxf(0.0f, fv));
             else if (!strcmp(key, "skip_chests")) skip_chests = iv != 0;
             else if (!strcmp(key, "pause_on_menu")) pause_on_menu = iv != 0;
+            else if (!strcmp(key, "auto_freebies")) auto_freebies = iv != 0;
+            else if (!strcmp(key, "enemy_noclip")) enemy_noclip = iv != 0;
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d",
-                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0);
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d",
+                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
+                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\n",
-                god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0);
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\n",
+                god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
+                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0);
         fclose(f);
     }
 
@@ -910,11 +932,236 @@ struct Trainer {
         err[0] = 0;
     }
 
+    // ---- auto-collect free interactables -----------------------------------
+    uintptr_t try_freebie_class(const char* ns, const char* name, uintptr_t interact_rva,
+                                bool& logged, const char* label) {
+        uintptr_t K = il2cpp_class(ns, name);
+        if (!K) return 0;
+        uintptr_t vt = rd<uintptr_t>(K + Off::DI_VTABLE_INTERACT_PTR);
+        if (vt != g_ga + interact_rva) {
+            if (!logged) {
+                logged = true;
+                log_line("freebie %s: vtable mismatch got 0x%llx expected 0x%llx (disabled)",
+                         label, (unsigned long long)vt, (unsigned long long)(g_ga + interact_rva));
+            }
+            return 0;
+        }
+        if (!logged) {
+            logged = true;
+            log_line("freebie class %s = 0x%llx (Interact 0x%llx)",
+                     label, (unsigned long long)K, (unsigned long long)interact_rva);
+        }
+        return K;
+    }
+
+    void resolve_freebie_classes() {
+        if (!g_ga) return;
+        if (!fb_pot) fb_pot = try_freebie_class(Off::POT_CLASS_NS, Off::POT_CLASS_NAME, Off::POT_INTERACT_RVA, freebie_class_logged[0], "pot");
+        if (!fb_banana) fb_banana = try_freebie_class("", "InteractableBananarang", Off::BANANARANG_INTERACT_RVA, freebie_class_logged[1], "bananarang");
+        if (!fb_magnet) fb_magnet = try_freebie_class("", "InteractableShrineMagnet", Off::SHRINE_MAGNET_INTERACT_RVA, freebie_class_logged[2], "shrine_magnet");
+        if (!fb_moai) fb_moai = try_freebie_class("", "InteractableShrineMoai", Off::SHRINE_MOAI_INTERACT_RVA, freebie_class_logged[3], "shrine_moai");
+        if (!fb_tumble) fb_tumble = try_freebie_class("", "InteractableTumbleWeed", Off::TUMBLEWEED_INTERACT_RVA, freebie_class_logged[4], "tumbleweed");
+        if (!fb_gift) fb_gift = try_freebie_class("", "InteractableGift", Off::GIFT_INTERACT_RVA, freebie_class_logged[5], "gift");
+        if (!fb_cagekey) fb_cagekey = try_freebie_class("", "InteractableCageKey", Off::CAGEKEY_INTERACT_RVA, freebie_class_logged[6], "cage_key");
+        if (!fb_boombox) fb_boombox = try_freebie_class("", "InteractableBoombox", Off::BOOMBOX_INTERACT_RVA, freebie_class_logged[7], "boombox");
+        if (!fb_unlock) fb_unlock = try_freebie_class("", "InteractableUnlock", Off::UNLOCK_INTERACT_RVA, freebie_class_logged[8], "unlock");
+        if (!fb_cage) fb_cage = try_freebie_class("", "InteractableCage", Off::CAGE_INTERACT_RVA, freebie_class_logged[9], "cage");
+    }
+
+    const char* freebie_label(uintptr_t k, bool* is_pot) {
+        if (is_pot) *is_pot = false;
+        if (!k) return nullptr;
+        if (k == fb_pot) { if (is_pot) *is_pot = true; return "pot"; }
+        if (k == fb_banana) return "bananarang";
+        if (k == fb_magnet) return "shrine_magnet";
+        if (k == fb_moai) return "shrine_moai";
+        if (k == fb_tumble) return "tumbleweed";
+        if (k == fb_gift) return "gift";
+        if (k == fb_cagekey) return "cage_key";
+        if (k == fb_boombox) return "boombox";
+        if (k == fb_unlock) return "unlock";
+        if (k == fb_cage) return "cage";
+        return nullptr;
+    }
+
+    bool freebie_recent_has(uintptr_t p) const {
+        for (int i = 0; i < 64; i++) if (freebie_recent[i] == p) return true;
+        return false;
+    }
+    void freebie_recent_add(uintptr_t p) {
+        freebie_recent[freebie_recent_i & 63] = p;
+        freebie_recent_i++;
+    }
+
+    // Scan colliders around the player (same call FixedUpdate makes) and call virtual CanInteract +
+    // Interact on whitelisted free classes. Main thread only.
+    void auto_freebies_scan(void* di_self, uint64_t now) {
+        if (!auto_freebies || !di_self || !g_ga) return;
+        if (now - last_freebie_scan < 250) return;
+        last_freebie_scan = now;
+        static uint64_t diag_last = 0;
+        bool diag = (now - diag_last >= 30000);
+        if (diag) diag_last = now;
+        if (now - last_freebie_class_scan >= 2000) {
+            last_freebie_class_scan = now;
+            resolve_freebie_classes();
+        }
+        if (!fb_pot && !fb_banana && !fb_magnet && !fb_moai && !fb_tumble &&
+            !fb_gift && !fb_cagekey && !fb_boombox && !fb_unlock && !fb_cage) return;
+
+        float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
+        if (!mask) mask = 0x21200u;
+
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef void* (__fastcall* GetCompFn)(void*, void*);
+        typedef void  (__fastcall* InitMethodFn)(void*);
+        typedef bool  (__fastcall* CanInteractFn)(void*, void*);
+        typedef bool  (__fastcall* InteractFn)(void*, void*);
+
+        // MethodInfo* for GameObject.GetComponent<BaseInteractable>() (lazy metadata slot)
+        uintptr_t mislot = g_ga + Off::GET_COMPONENT_MI_SLOT_RVA;
+        uintptr_t mi = rd<uintptr_t>(mislot);
+        if (mi < 0x10000) {
+            ((InitMethodFn)(g_ga + Off::IL2CPP_INIT_METHOD_RVA))((void*)mislot);
+            mi = rd<uintptr_t>(mislot);
+        }
+        if (mi < 0x10000) {
+            if (diag) log_line("freebie scan: MI slot not ready (0x%llx)", (unsigned long long)mi);
+            return;
+        }
+
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) {
+            if (diag) log_line("freebie scan: transform null");
+            return;
+        }
+        float pos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(pos, tr, nullptr);
+
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(pos, radius, (int)mask, 0);
+        if (!arr || !readable(arr + 0x18, 4)) {
+            if (diag) log_line("freebie scan: OverlapSphere arr=%p pos=(%.1f,%.1f,%.1f) r=%.1f mask=0x%x",
+                               (void*)arr, pos[0], pos[1], pos[2], radius, mask);
+            return;
+        }
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) {
+            if (diag) log_line("freebie scan: bad len=%d arr=%p pos=(%.1f,%.1f,%.1f) r=%.1f",
+                               len, (void*)arr, pos[0], pos[1], pos[2], radius);
+            return;
+        }
+
+        int done = 0, pots_done = 0, base_n = 0, free_n = 0;
+        for (int i = 0; i < len && done < 16; i++) {
+            uintptr_t col = rd<uintptr_t>(arr + 0x20 + (size_t)i * 8);
+            if (!col) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
+            if (!go) continue;
+            uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            base_n++;
+            uintptr_t k = rd<uintptr_t>(comp);
+            bool is_pot = false;
+            const char* label = freebie_label(k, &is_pot);
+            if (!label) continue;
+            free_n++;
+            if (is_pot && pots_done >= 4) continue;
+            if (freebie_recent_has(comp)) continue;
+
+            // Virtual CanInteract (BaseInteractable default true; Cage checks key, Boombox checks unused)
+            uintptr_t can_fn = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_PTR);
+            uintptr_t can_mi = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_INFO);
+            if (can_fn && readable(can_fn, 4)) {
+                if (!((CanInteractFn)can_fn)((void*)comp, (void*)can_mi)) continue;
+            }
+            uintptr_t fn = rd<uintptr_t>(k + Off::DI_VTABLE_INTERACT_PTR);
+            uintptr_t info = rd<uintptr_t>(k + Off::DI_VTABLE_INTERACT_INFO);
+            if (!fn || !readable(fn, 4)) continue;
+
+            freebie_recent_add(comp);
+            ((InteractFn)fn)((void*)comp, (void*)info);
+            if (is_pot) pots_done++;
+            done++;
+            freebies_collected++;
+            if (freebie_log_budget > 0) {
+                freebie_log_budget--;
+                log_line("auto-collect: %s (0x%llx) [%d]",
+                         label, (unsigned long long)comp, freebies_collected);
+            }
+        }
+        if (diag) {
+            log_line("freebie scan diag: pos=(%.1f,%.1f,%.1f) r=%.1f mask=0x%x colliders=%d base=%d free=%d done=%d",
+                     pos[0], pos[1], pos[2], radius, mask, len, base_n, free_n, done);
+        }
+    }
+
+    // ---- enemy no-clip -------------------------------------------------------
+    // Disables Player<->Enemy layer collision so enemies cannot push/pin the player (same engine
+    // call the game uses for damage i-frames). Independent of god mode; re-asserted every tick
+    // because the game itself resets the pair when its i-frame window ends.
+    bool resolve_layer_name(const char* name, int* out_layer) {
+        if (!g_ga) return false;
+        typedef void* (*StringNewFn)(const char*);
+        auto string_new = (StringNewFn)GetProcAddress((HMODULE)g_ga, "il2cpp_string_new");
+        if (!string_new) string_new = (StringNewFn)(g_ga + Off::IL2CPP_STRING_NEW_RVA);
+        typedef int (__fastcall* NameToLayerFn)(void*, void*);
+        void* s = string_new(name);
+        if (!s) return false;
+        int layer = ((NameToLayerFn)(g_ga + Off::LAYERMASK_NAMETOLAYER_RVA))((void*)s, nullptr);
+        if (layer < 0 || layer > 31) return false;
+        *out_layer = layer;
+        log_line("noclip: layer %s = %d", name, layer);
+        return true;
+    }
+
+    void apply_enemy_noclip() {
+        if (layer_player < 0 || layer_enemy < 0) {
+            if (layer_player < 0) resolve_layer_name("Player", &layer_player);
+            if (layer_enemy < 0) resolve_layer_name("Enemy", &layer_enemy);
+            if (layer_player < 0 || layer_enemy < 0 || layer_player == layer_enemy) return;
+        }
+        typedef void (__fastcall* IgnoreLayerFn)(int, int, uint8_t, void*);
+        auto fn = (IgnoreLayerFn)(g_ga + Off::IGNORE_LAYER_COLLISION_RVA);
+        if (enemy_noclip) {
+            fn(layer_player, layer_enemy, 1, nullptr);
+            if (!noclip_active) {
+                noclip_active = true;
+                log_line("noclip: ON (Player layer %d <-> Enemy layer %d collision ignored)",
+                         layer_player, layer_enemy);
+            }
+        } else if (noclip_active) {
+            fn(layer_player, layer_enemy, 0, nullptr);
+            noclip_active = false;
+            log_line("noclip: OFF (Player<->Enemy collision restored)");
+        }
+    }
+
+    void restore_noclip_on_shutdown() {
+        if (!noclip_active) return;
+        if (layer_player < 0 || layer_enemy < 0 || layer_player == layer_enemy || !g_ga) return;
+        typedef void (__fastcall* IgnoreLayerFn)(int, int, uint8_t, void*);
+        ((IgnoreLayerFn)(g_ga + Off::IGNORE_LAYER_COLLISION_RVA))(layer_player, layer_enemy, 0, nullptr);
+        noclip_active = false;
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
             last_run_gen = gen;
-            if (gen != 0) { ph_addr = 0; dp_addr = 0; }
+            if (gen != 0) {
+                ph_addr = 0; dp_addr = 0;
+                memset(freebie_recent, 0, sizeof(freebie_recent));
+                freebie_recent_i = 0;
+                freebies_collected = 0;
+                last_freebie_scan = 0;
+                last_freebie_class_scan = 0;
+            }
         }
     }
 
@@ -924,8 +1171,9 @@ struct Trainer {
         static bool logged_first_tick = false;
         if (!logged_first_tick) {
             logged_first_tick = true;
-            log_line("main tick: first call di_self=%p ph=%d dp=%d chest=%d god=%d",
-                     di_self, ph_addr ? 1 : 0, dp_addr ? 1 : 0, chest_klass ? 1 : 0, god_mode ? 1 : 0);
+            log_line("main tick: first call di_self=%p ph=%d dp=%d chest=%d god=%d freebies=%d",
+                     di_self, ph_addr ? 1 : 0, dp_addr ? 1 : 0, chest_klass ? 1 : 0, god_mode ? 1 : 0,
+                     auto_freebies ? 1 : 0);
         }
         if (di_self && valid_interact((uintptr_t)di_self)) {
             if (di_addr != (uintptr_t)di_self) { di_addr = (uintptr_t)di_self; di_has = false; }
@@ -933,9 +1181,11 @@ struct Trainer {
         apply_health();
         apply_speed();
         apply_interact();
+        apply_enemy_noclip();
         apply_pickup();
         apply_pickup_collider();
         apply_chests(now);
+        auto_freebies_scan(di_self, now);
     }
 
     void tick() {
@@ -978,14 +1228,19 @@ struct Trainer {
         if (settings_dirty_time && now - settings_dirty_time >= 800) { save_settings(); settings_dirty_time = 0; }
 
         bool in_run = potato_static && (rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) != 0);
+        char fb_status[48];
+        if (auto_freebies) snprintf(fb_status, sizeof(fb_status), "auto x%d", freebies_collected);
+        else snprintf(fb_status, sizeof(fb_status), "off");
+        const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | chests %s%s | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s | freebies %s | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
                          (pickup_patched ? " [hook]" : " [off]"),
+                 noclip_status,
                  skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
-                 err[0] ? " (!)" : "", in_run ? 1 : 0);
+                 fb_status, in_run ? 1 : 0);
 
         static uint64_t last_status_log = 0;
         if (now - last_status_log >= 3000) {
@@ -996,6 +1251,7 @@ struct Trainer {
 
     void shutdown() {
         unpatch_damage();
+        restore_noclip_on_shutdown();
         unpatch_pickup();
         unpatch_chests();
         if (mv_has && mv_addr) {
@@ -1039,7 +1295,7 @@ static bool g_insert_prev = false;
 static bool g_f11_prev = false;
 static bool g_menu_was_open = false;
 static int  g_cursor_restore_count = 0;
-static bool g_hotkey_prev[8] = {};
+static bool g_hotkey_prev[10] = {};
 
 typedef BOOL (WINAPI* PresentFn)(IDXGISwapChain*, UINT, UINT);
 typedef HRESULT (WINAPI* ResizeBuffersFn)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
@@ -1083,10 +1339,13 @@ static void draw_menu() {
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
     ImGui::Separator();
     ImGui::Checkbox("God mode / full health  (F1)", &g_trainer.god_mode);
+    ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)  (F10)", &g_trainer.enemy_noclip);
     ImGui::SliderFloat("Movement speed  (F2 +0.5 / F3 -0.5 / F4 reset)", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
     ImGui::SliderFloat("Interaction range  (F6 x100/off)", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
     ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
     ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
+    ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
+    ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key)");
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
     if (ImGui::Button("Save settings now")) g_trainer.save_settings();
     ImGui::SameLine();
@@ -1180,8 +1439,8 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     }
     g_f11_prev = f11;
 
-    const int vks[8] = { VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8 };
-    for (int i = 0; i < 8; i++) {
+    const int vks[10] = { VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10 };
+    for (int i = 0; i < 10; i++) {
         bool d = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
         if (d && !g_hotkey_prev[i]) {
             switch (i) {
@@ -1199,6 +1458,8 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
                 case 5: g_trainer.interact = (g_trainer.interact > 1.0001f) ? 1.0f : 100.0f; log_line("hotkey F6: interact=%.0f", g_trainer.interact); break;
                 case 6: g_trainer.pickup = (g_trainer.pickup > 0.0f) ? 0.0f : 500.0f; log_line("hotkey F7: pickup=%.0f", g_trainer.pickup); break;
                 case 7: g_trainer.skip_chests = !g_trainer.skip_chests; log_line("hotkey F8: skip_chests=%d", g_trainer.skip_chests ? 1 : 0); break;
+                case 8: g_trainer.auto_freebies = !g_trainer.auto_freebies; log_line("hotkey F9: auto_freebies=%d", g_trainer.auto_freebies ? 1 : 0); break;
+                case 9: g_trainer.enemy_noclip = !g_trainer.enemy_noclip; log_line("hotkey F10: enemy_noclip=%d", g_trainer.enemy_noclip ? 1 : 0); break;
             }
         }
         g_hotkey_prev[i] = d;

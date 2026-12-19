@@ -8,7 +8,7 @@ not know (see `megabonk_profiles.py`).
 | Branch  | Game build | Executable | GameAssembly.dll SHA-256 | Status |
 |---------|------------|------------|--------------------------|--------|
 | `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | verified offsets, tested live |
-| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run; native ImGui overlay (native/overlay_full.cpp) verified live in-run (menu render, all cheats, F11 unload/restore, persistent guard) |
+| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run; native ImGui overlay (native/overlay_full.cpp) verified live in-run (menu render, all cheats, F11 unload/restore, persistent guard); auto-collect free interactables and enemy no-clip verified live in-run |
 | `main`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | frozen mirror of the original demo release |
 
 ## How the trainer decides
@@ -69,7 +69,18 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
 
 - `INSERT` show/hide menu, `F11` unload (or `python native\inject.py --unload`).
 - `F1` god mode, `F2`/`F3`/`F4` speed +/-0.5 / reset, `F5` rescan, `F6` interact x100/off,
-  `F7` pickup radius 500/off, `F8` skip unaffordable chests.
+  `F7` pickup radius 500/off, `F8` skip unaffordable chests, `F9` auto-collect free things,
+  `F10` enemy no-clip.
+- **Auto-collect free things** (`F9`, default ON): scans colliders around the player within the
+  current interaction range (`Physics.OverlapSphere` + `GetComponent<BaseInteractable>`, the same
+  path `DetectInteractables::FixedUpdate` uses) and calls the verified virtual `CanInteract` /
+  `Interact` on free interactables: pots/urns, bananarang, magnet and Moai shrines, tumbleweed,
+  gifts, boomboxes (when unused), cage keys, unlock pedestals (weapon/tome/item) and cages when a
+  key is held. Verified live: 72 pickups on a new run (pots, Moai shrines, magnet shrines).
+- **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
+  `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
+  `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot
+  push/pin the player. Restored on unload.
 - Safety guard is installed first (fail-closed) and stays active after overlay unload until the
   game restarts; cheat patches restore on unload. Settings auto-save to `native/overlay_full_settings.txt`.
 - Background scanner only scans while `Potato.isRunning` is set (idle in menus); instances are
