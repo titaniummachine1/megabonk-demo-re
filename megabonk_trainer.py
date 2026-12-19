@@ -94,7 +94,15 @@ from megabonk_offsets import (
     CHEST_CANAFFORD_RVA,
     CHEST_FILTER_CODE_CAVE_RVA,
     CHEST_FILTER_CODE_CAVE_SIZE,
+    UPLOAD_SCORE_RVA,
+    SLM_UPLOAD_SCORE_RVA,
 )
+
+# Leaderboard upload kill-switch (default ON): patch every Steam upload entry point to `ret`
+# so a run can never reach SteamUserStats while the trainer is attached.
+# Demo RVAs come from megabonk_offsets; the existing-check + original-byte restore is done like god mode.
+UPLOAD_PATCH = b"\xC3"
+UPLOAD_PATCH_RVAS_DEFAULT = (UPLOAD_SCORE_RVA, SLM_UPLOAD_SCORE_RVA)
 
 # ----------------------------------------------------------------------------
 # Win32 plumbing
@@ -331,14 +339,17 @@ class Game:
 
 class Trainer:
     def __init__(self, game, god_mode=True, speed=2.0, hotkeys=True, interact=100.0,
-                 pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True):
+                 pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True, no_upload=True):
         self.g = game
         self.god_mode = god_mode
         self.speed = max(1.0, float(speed))
         self.interact = max(1.0, float(interact))
         self.pickup = max(0.0, float(pickup))
         self.skip_chests = bool(skip_chests)
+        self.no_upload = bool(no_upload)     # kill-switch: block Steam leaderboard uploads
         self.hotkeys = hotkeys
+        self._upload_orig = None             # {rva: original bytes}
+        self.upload_blocked = False
 
         self.pm_klass = None
         self.pmv_klass = None
@@ -499,6 +510,38 @@ class Trainer:
         if self.damage_patched and self.damage_orig is not None:
             self.g.write_exec(self.g.ga_base + DAMAGE_RVA, self.damage_orig)
         self.damage_patched = False
+
+    # -- leaderboard upload kill-switch --------------------------------------
+    def apply_no_upload(self):
+        """Patch every Steam leaderboard upload entry point to `ret` (0xC3) while no_upload is on.
+        This makes the game's own upload path a no-op: no score/details ever reach SteamUserStats."""
+        if not self.no_upload:
+            self.unpatch_no_upload()
+            return
+        if self.upload_blocked:
+            return
+        origs = {}
+        for rva in UPLOAD_PATCH_RVAS_DEFAULT:
+            addr = self.g.ga_base + rva
+            cur = self.g.read(addr, 1)
+            if cur is None:
+                continue
+            if cur == UPLOAD_PATCH:
+                continue            # already ret (e.g. patched earlier)
+            if cur[0] == 0xCC:      # padding, not code - do not touch
+                continue
+            if self.g.write_exec(addr, UPLOAD_PATCH):
+                origs[rva] = cur
+        if origs:
+            self._upload_orig = origs
+            self.upload_blocked = True
+
+    def unpatch_no_upload(self):
+        if self._upload_orig:
+            for rva, orig in self._upload_orig.items():
+                self.g.write_exec(self.g.ga_base + rva, orig)
+        self._upload_orig = None
+        self.upload_blocked = False
 
     # -- pickup radius (DetectPickups -> SphereCollider.set_radius) --------------
     @staticmethod
@@ -775,6 +818,11 @@ class Trainer:
         if self._pressed(0x77):       # F8
             self.skip_chests = not self.skip_chests
             print(f"[hotkey] skip unaffordable chests = {'ON' if self.skip_chests else 'OFF'}")
+        if self._pressed(0x78):       # F9
+            self.no_upload = not self.no_upload
+            if not self.no_upload:
+                self.unpatch_no_upload()
+            print(f"[hotkey] block leaderboard uploads = {'ON' if self.no_upload else 'OFF'}")
         if self._pressed(0x79):       # F10
             return True
         return False
@@ -804,6 +852,7 @@ class Trainer:
                 parts.append("interact ?")
         parts.append(f"pickup={self.pickup:g}" + (" [on]" if self.pickup_patched else " [off]"))
         parts.append(f"skipchests={'ON' if self.chest_patched else ('off' if not self.skip_chests else 'wait')}")
+        parts.append(f"upload={'BLOCKED' if self.upload_blocked else ('armed' if self.no_upload else 'off')}")
         if self.potato_static:
             flags = self.g.u32(self.potato_static + POTATO_FLAGS)
             running = self.g.u32(self.potato_static + POTATO_IS_RUNNING)
@@ -816,6 +865,9 @@ class Trainer:
         return self.g.u32(self.potato_static + POTATO_FLAGS)
 
     def tick(self):
+        # Hard safety first: block leaderboard uploads before anything else (independent of class
+        # resolution, so it is active even before a run starts).
+        self.apply_no_upload()
         if not self.resolve_classes():
             return
         if not self.pm_inst or not self.find_movement():
@@ -845,6 +897,7 @@ class Trainer:
         self.unpatch_damage()
         self.unpatch_pickup()
         self.unpatch_chests()
+        self.unpatch_no_upload()
         # restore original movement values
         if self.mv_addr and self.mv_base is not None and self.g.u64(self.mv_addr) == self.pmv_klass:
             for off, v in zip((PMV_MOVE_SPEED, PMV_MAX_RUN_SPEED, PMV_SLIDE_FORCE), self.mv_base):
@@ -952,7 +1005,8 @@ def _run_gui(trainer, pid, game, args):
                 try:
                     ng = Game(cur_pid)
                     nt = Trainer(ng, god_mode=tr.god_mode, speed=tr.speed, hotkeys=tr.hotkeys,
-                                 interact=tr.interact, pickup=tr.pickup, skip_chests=tr.skip_chests)
+                                 interact=tr.interact, pickup=tr.pickup, skip_chests=tr.skip_chests,
+                                 no_upload=tr.no_upload)
                     holder["trainer"] = nt
                     holder["game"] = ng
                     holder["pid"] = cur_pid
@@ -1084,6 +1138,16 @@ def _run_gui(trainer, pid, game, args):
     ttk.Checkbutton(frm, text="Skip unaffordable chests — prefer urns/pots  (F8)",
                     variable=chest_var, command=on_chest).pack(anchor="w", pady=(12, 0))
 
+    upload_var = tk.BooleanVar(value=trainer.no_upload)
+
+    def on_upload():
+        T().no_upload = bool(upload_var.get())
+        if not T().no_upload:
+            T().unpatch_no_upload()
+
+    ttk.Checkbutton(frm, text="BLOCK leaderboard uploads — safety kill-switch  (F9)",
+                    variable=upload_var, command=on_upload).pack(anchor="w", pady=(12, 0))
+
     btns = ttk.Frame(frm)
     btns.pack(fill="x", pady=(16, 0))
 
@@ -1137,6 +1201,8 @@ def _run_gui(trainer, pid, game, args):
                 god_var.set(bool(tr.god_mode))
             if bool(chest_var.get()) != bool(tr.skip_chests):
                 chest_var.set(bool(tr.skip_chests))
+            if bool(upload_var.get()) != bool(tr.no_upload):
+                upload_var.set(bool(tr.no_upload))
             speed_lbl.config(text=f"Movement speed:  x{tr.speed:.1f}")
             interact_lbl.config(text=f"Interaction range:  x{tr.interact:.0f}  ({5.0 * tr.interact:.0f} units)")
             pickup_lbl.config(text=f"Pickup radius:  {tr.pickup:.0f}" +
@@ -1181,7 +1247,10 @@ def main():
     ap.add_argument("--seconds", type=float, default=0, help="auto-exit after N seconds (0 = run until Ctrl+C/F10)")
     ap.add_argument("--game", choices=[p["exe"] for p in PROFILES.values()], default=None,
                     help="target executable name (default: any supported build that is running)")
+    ap.add_argument("--allow-upload", action="store_true",
+                    help="do NOT block leaderboard uploads (default: uploads are BLOCKED while attached)")
     args = ap.parse_args()
+    no_upload = not args.allow_upload
 
     pid = find_game_pid(exe_name=args.game)
     if not pid:
@@ -1211,10 +1280,11 @@ def main():
 
     trainer = Trainer(game, god_mode=not args.no_health, speed=args.speed,
                       hotkeys=not args.no_hotkeys, interact=args.interact, pickup=args.pickup,
-                      skip_chests=not args.no_skip_chests)
+                      skip_chests=not args.no_skip_chests, no_upload=no_upload)
     print(f"god mode={'ON' if trainer.god_mode else 'OFF'}  speed=x{trainer.speed:g}  "
           f"interact=x{trainer.interact:g}  pickup={trainer.pickup:g}  "
-          f"skip_chests={'ON' if trainer.skip_chests else 'OFF'}")
+          f"skip_chests={'ON' if trainer.skip_chests else 'OFF'}  "
+          f"upload={'BLOCKED' if trainer.no_upload else 'allowed'}")
     print("Hotkeys: F1 god | F2 speed+ | F3 speed- | F4 x2 | F5 rescan | F6 interact x100/off | "
           "F7 pickup 500/off | F8 skip unaffordable chests | F10/Ctrl+C quit")
 
