@@ -1,0 +1,160 @@
+﻿====================================================================================================
+range 0x180324d80..0x180325050  (inside [41033] Assets.Scripts.Steam.Leaderboards::UploadScore() -> void)
+180324d80: add      [rax], al
+180324d82: mov      rcx, [rcx+0x78]
+180324d86: test     rcx, rcx
+180324d89: je       0x18032536e                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8de
+180324d8f: xor      edx, edx
+180324d91: call     0x1802a5850                              -> .PlayerInventory::GetCharacterLevel() -> int
+180324d96: cmp      [rdi+0x18], 7
+180324d9a: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324da0: xor      edx, edx
+180324da2: mov      [rdi+0x3c], eax
+180324da5: mov      ecx, 7
+180324daa: call     0x180331990                              -> Assets.Scripts.Saves___Serialization.Progression.Stats.RunStats::GetStat() -> int
+180324daf: cmp      [rdi+0x18], 8
+180324db3: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324db9: mov      [rdi+0x40], eax
+180324dbc: mov      rax, [rip+0x1e4bf85]                     mem@0x182170d48 val=0x20006a4d
+180324dc3: cmp      [rax+0xe4], 0
+180324dca: jne      0x180324ddb                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x34b
+180324dcc: mov      rcx, rax
+180324dcf: call     0x1801bad10
+180324dd4: mov      rax, [rip+0x1e4bf6d]                     mem@0x182170d48 val=0x20006a4d
+180324ddb: cmp      [rdi+0x18], 9
+180324ddf: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324de5: mov      rax, [rax+0xb8]
+180324dec: xor      edx, edx
+180324dee: mov      ecx, [rax]
+180324df0: mov      [rdi+0x44], ecx
+180324df3: xor      ecx, ecx
+180324df5: call     0x180331990                              -> Assets.Scripts.Saves___Serialization.Progression.Stats.RunStats::GetStat() -> int
+180324dfa: cmp      [rdi+0x18], 0xa
+180324dfe: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324e04: xor      edx, edx
+180324e06: mov      [rdi+0x48], eax
+180324e09: mov      ecx, 5
+180324e0e: call     0x180331990                              -> Assets.Scripts.Saves___Serialization.Progression.Stats.RunStats::GetStat() -> int
+180324e13: cmp      [rdi+0x18], 0xb
+180324e17: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324e1d: xor      edx, edx
+180324e1f: mov      [rdi+0x4c], eax
+180324e22: mov      ecx, esi
+180324e24: call     0x180324350                              -> Assets.Scripts.Steam.Leaderboards::GenerateScoreHash() -> int[]
+180324e29: mov      r8, rax
+180324e2c: test     rax, rax
+180324e2f: je       0x18032536e                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8de
+180324e35: xor      edx, edx
+180324e37: xor      eax, eax
+180324e39: nop      [rax]
+180324e40: cmp      eax, [r8+0x18]
+180324e44: jge      0x180324e71                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x3e1
+180324e46: cmp      edx, [r8+0x18]
+180324e4a: jae      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324e50: lea      eax, [rdx+0xc]
+180324e53: cmp      eax, [rdi+0x18]
+180324e56: jae      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324e5c: movsxd   rax, edx
+180324e5f: movsxd   rcx, edx
+180324e62: inc      edx
+180324e64: mov      eax, [r8rax*4+0x20]
+180324e69: mov      [rdircx*4+0x50], eax
+180324e6d: mov      eax, edx
+180324e6f: jmp      0x180324e40                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x3b0
+180324e71: mov      rcx, [rip+0x1e159b8]                     mem@0x18213a830 val=0x20007d6f
+180324e78: cmp      [rcx+0xe4], 0
+180324e7f: jne      0x180324e86                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x3f6
+180324e81: call     0x1801bad10
+180324e86: xor      ecx, ecx
+180324e88: call     0x180324890                              -> Assets.Scripts.Steam.Leaderboards::GetWeapons() -> int[]
+180324e8d: mov      rdx, rax
+180324e90: test     rax, rax
+180324e93: je       0x18032536e                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8de
+180324e99: cmp      [rax+0x18], 0
+180324e9d: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ea3: cmp      [rdi+0x18], 0x14
+180324ea7: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ead: mov      ecx, [rax+0x20]
+180324eb0: mov      [rdi+0x70], ecx
+180324eb3: cmp      [rax+0x18], 1
+180324eb7: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ebd: cmp      [rdi+0x18], 0x15
+180324ec1: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ec7: mov      eax, [rax+0x24]
+180324eca: mov      [rdi+0x74], eax
+180324ecd: cmp      [rdx+0x18], 2
+180324ed1: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ed7: cmp      [rdi+0x18], 0x16
+180324edb: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ee1: mov      eax, [rdx+0x28]
+180324ee4: xor      ecx, ecx
+180324ee6: mov      [rdi+0x78], eax
+180324ee9: call     0x1803246a0                              -> Assets.Scripts.Steam.Leaderboards::GetTomes() -> int[]
+180324eee: mov      rdx, rax
+180324ef1: test     rax, rax
+180324ef4: je       0x18032536e                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8de
+180324efa: cmp      [rax+0x18], 0
+180324efe: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f04: cmp      [rdi+0x18], 0x17
+180324f08: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f0e: mov      ecx, [rax+0x20]
+180324f11: mov      [rdi+0x7c], ecx
+180324f14: cmp      [rax+0x18], 1
+180324f18: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f1e: cmp      [rdi+0x18], 0x18
+180324f22: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f28: mov      eax, [rax+0x24]
+180324f2b: mov      [rdi+0x80], eax
+180324f31: cmp      [rdx+0x18], 2
+180324f35: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f3b: cmp      [rdi+0x18], 0x19
+180324f3f: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f45: mov      eax, [rdx+0x28]
+180324f48: mov      [rdi+0x84], eax
+180324f4e: mov      rax, [rip+0x1e24603]                     mem@0x182149558 val=0x20008a61
+180324f55: cmp      [rax+0xe4], 0
+180324f5c: jne      0x180324f6d                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x4dd
+180324f5e: mov      rcx, rax
+180324f61: call     0x1801bad10
+180324f66: mov      rax, [rip+0x1e245eb]                     mem@0x182149558 val=0x20008a61
+180324f6d: cmp      [rdi+0x18], 0x1a
+180324f71: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f77: mov      rax, [rax+0xb8]
+180324f7e: cvttss2si ecx, [rax+0x10]
+180324f83: mov      [rdi+0x88], ecx
+180324f89: cmp      [rdi+0x18], 0x1b
+180324f8d: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324f93: mov      rax, [rip+0x1e245be]                     mem@0x182149558 val=0x20008a61
+180324f9a: mov      rcx, [rax+0xb8]
+180324fa1: cvttss2si eax, [rcx+0x14]
+180324fa6: mov      [rdi+0x8c], eax
+180324fac: cmp      [rdi+0x18], 0x1c
+180324fb0: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324fb6: mov      rax, [rip+0x1e2459b]                     mem@0x182149558 val=0x20008a61
+180324fbd: mov      rcx, [rax+0xb8]
+180324fc4: cvttss2si eax, [rcx+0x18]
+180324fc9: mov      [rdi+0x90], eax
+180324fcf: cmp      [rdi+0x18], 0x1d
+180324fd3: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324fd9: mov      rax, [rip+0x1e24578]                     mem@0x182149558 val=0x20008a61
+180324fe0: mov      rcx, [rax+0xb8]
+180324fe7: cvttss2si eax, [rcx+0x1c]
+180324fec: mov      [rdi+0x94], eax
+180324ff2: cmp      [rdi+0x18], 0x1e
+180324ff6: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+180324ffc: mov      rax, [rip+0x1e24555]                     mem@0x182149558 val=0x20008a61
+180325003: mov      rcx, [rax+0xb8]
+18032500a: mov      eax, [rcx+0x30]
+18032500d: mov      [rdi+0x98], eax
+180325013: cmp      [rdi+0x18], 0x1f
+180325017: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+18032501d: mov      rax, [rip+0x1e24534]                     mem@0x182149558 val=0x20008a61
+180325024: mov      rcx, [rax+0xb8]
+18032502b: mov      eax, [rcx+0x34]
+18032502e: mov      [rdi+0x9c], eax
+180325034: cmp      [rdi+0x18], 0x20
+180325038: jbe      0x180325374                              -> Assets.Scripts.Steam.Leaderboards::UploadScore() -> void +0x8e4
+18032503e: mov      rax, [rip+0x1e24513]                     mem@0x182149558 val=0x20008a61
+180325045: mov      rcx, [rax+0xb8]
+18032504c: mov      eax, [rcx+0x38]
+18032504f: mov      [rdi+0xa0], eax

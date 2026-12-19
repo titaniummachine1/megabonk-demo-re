@@ -1,0 +1,440 @@
+﻿====================================================================================================
+[41014] 0x18032f660  Assets.Scripts.Tools.Potato::Update() -> void
+18032f660: sub      rsp, 0x38
+18032f664: cmp      [rip+0x1f5abc2], 0                       mem@0x18228a22d val=0x800002efc00002e
+18032f66b: jne      0x18032f6a4                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x44
+18032f66d: lea      rcx, [rip+0x1e46744]                     mem@0x182175db8 val=0x20007021
+18032f674: call     0x1801baa40
+18032f679: lea      rcx, [rip+0x1e13038]                     mem@0x1821426b8 val=0x20008467
+18032f680: call     0x1801baa40
+18032f685: lea      rcx, [rip+0x1e1524c]                     mem@0x1821448d8 val=0x20008661
+18032f68c: call     0x1801baa40
+18032f691: lea      rcx, [rip+0x1e19ec0]                     mem@0x182149558 val=0x20008a61
+18032f698: call     0x1801baa40
+18032f69d: mov      [rip+0x1f5ab89], 1                       mem@0x18228a22d val=0x800002efc00002e
+18032f6a4: mov      rax, [rip+0x1e19ead]                     mem@0x182149558 val=0x20008a61
+18032f6ab: cmp      [rax+0xe4], 0
+18032f6b2: jne      0x18032f6c3                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x63
+18032f6b4: mov      rcx, rax
+18032f6b7: call     0x1801bad10
+18032f6bc: mov      rax, [rip+0x1e19e95]                     mem@0x182149558 val=0x20008a61
+18032f6c3: mov      rax, [rax+0xb8]
+18032f6ca: cmp      [rax+0x6c], 0
+18032f6ce: je       0x18032fd34                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d4
+18032f6d4: mov      [rsp+0x40], rbx
+18032f6d9: mov      rax, [rip+0x1e12fd8]                     mem@0x1821426b8 val=0x20008467
+18032f6e0: mov      rcx, [rax+0xb8]
+18032f6e7: mov      rbx, [rcx+0x8]
+18032f6eb: mov      rcx, [rip+0x1e151e6]                     mem@0x1821448d8 val=0x20008661
+18032f6f2: cmp      [rcx+0xe4], 0
+18032f6f9: jne      0x18032f700                              -> Assets.Scripts.Tools.Potato::Update() -> void +0xa0
+18032f6fb: call     0x1801bad10
+18032f700: xor      r8d, r8d
+18032f703: xor      edx, edx
+18032f705: mov      rcx, rbx
+18032f708: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+18032f70d: test     al, al
+18032f70f: jne      0x18032fd2f                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6cf
+18032f715: mov      rax, [rip+0x1e12f9c]                     mem@0x1821426b8 val=0x20008467
+18032f71c: mov      [rsp+0x30], rdi
+18032f721: mov      rcx, [rax+0xb8]
+18032f728: mov      rax, [rcx+0x8]
+18032f72c: test     rax, rax
+18032f72f: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032f735: cmp      [rax+0x78], 0
+18032f73a: je       0x18032fd2a                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6ca
+18032f740: mov      rax, [rip+0x1e46671]                     mem@0x182175db8 val=0x20007021
+18032f747: mov      rcx, [rax+0xb8]
+18032f74e: mov      rbx, [rcx]
+18032f751: mov      rcx, [rip+0x1e15180]                     mem@0x1821448d8 val=0x20008661
+18032f758: cmp      [rcx+0xe4], 0
+18032f75f: jne      0x18032f766                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x106
+18032f761: call     0x1801bad10
+18032f766: xor      r8d, r8d
+18032f769: xor      edx, edx
+18032f76b: mov      rcx, rbx
+18032f76e: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+18032f773: test     al, al
+18032f775: jne      0x18032fd2a                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6ca
+18032f77b: mov      rax, [rip+0x1e46636]                     mem@0x182175db8 val=0x20007021
+18032f782: mov      rcx, [rax+0xb8]
+18032f789: mov      rax, [rcx]
+18032f78c: test     rax, rax
+18032f78f: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032f795: cmp      [rax+0x59], 0
+18032f799: je       0x18032fd2a                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6ca
+18032f79f: mov      rcx, [rip+0x1e19db2]                     mem@0x182149558 val=0x20008a61
+18032f7a6: cmp      [rcx+0xe4], 0
+18032f7ad: jne      0x18032f7b4                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x154
+18032f7af: call     0x1801bad10
+18032f7b4: cmp      [rip+0x1f5aa73], 0                       mem@0x18228a22e val=0xcf0800002efc0000
+18032f7bb: jne      0x18032f7e8                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x188
+18032f7bd: lea      rcx, [rip+0x1e130b4]                     mem@0x182142878 val=0x20008475
+18032f7c4: call     0x1801baa40
+18032f7c9: lea      rcx, [rip+0x1e19d88]                     mem@0x182149558 val=0x20008a61
+18032f7d0: call     0x1801baa40
+18032f7d5: lea      rcx, [rip+0x1e4b8c4]                     mem@0x18217b0a0 val=0xa0002cc1
+18032f7dc: call     0x1801baa40
+18032f7e1: mov      [rip+0x1f5aa46], 1                       mem@0x18228a22e val=0xcf0800002efc0000
+18032f7e8: mov      rcx, [rip+0x1e19d69]                     mem@0x182149558 val=0x20008a61
+18032f7ef: cmp      [rcx+0xe4], 0
+18032f7f6: jne      0x18032f7fd                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x19d
+18032f7f8: call     0x1801bad10
+18032f7fd: mov      rax, [rip+0x1e19d54]                     mem@0x182149558 val=0x20008a61
+18032f804: mov      rcx, [rax+0xb8]
+18032f80b: test     [rcx+0x8], 1
+18032f80f: jne      0x18032f8d0                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x270
+18032f815: movaps   [rsp+0x20], xmm6
+18032f81a: mov      rax, [rip+0x1e13057]                     mem@0x182142878 val=0x20008475
+18032f821: cmp      [rax+0xe4], 0
+18032f828: jne      0x18032f839                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x1d9
+18032f82a: mov      rcx, rax
+18032f82d: call     0x1801bad10
+18032f832: mov      rax, [rip+0x1e1303f]                     mem@0x182142878 val=0x20008475
+18032f839: mov      rcx, [rip+0x1e19d18]                     mem@0x182149558 val=0x20008a61
+18032f840: mov      rax, [rax+0xb8]
+18032f847: cmp      [rcx+0xe4], 0
+18032f84e: movss    xmm6, [rax+0x4]
+18032f853: jne      0x18032f85a                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x1fa
+18032f855: call     0x1801bad10
+18032f85a: mov      rdx, [rip+0x1e19cf7]                     mem@0x182149558 val=0x20008a61
+18032f861: mov      rax, [rdx+0xb8]
+18032f868: subss    xmm6, [rax]
+18032f86c: comiss   xmm6, [rax+0x4]
+18032f870: movaps   xmm6, [rsp+0x20]
+18032f875: jbe      0x18032f8d0                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x270
+18032f877: cmp      [rdx+0xe4], 0
+18032f87e: jne      0x18032f888                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x228
+18032f880: mov      rcx, rdx
+18032f883: call     0x1801bad10
+18032f888: cmp      [rip+0x1f5a9aa], 0                       mem@0x18228a239 val=0x800002f4e00002f
+18032f88f: jne      0x18032f8a4                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x244
+18032f891: lea      rcx, [rip+0x1e19cc0]                     mem@0x182149558 val=0x20008a61
+18032f898: call     0x1801baa40
+18032f89d: mov      [rip+0x1f5a995], 1                       mem@0x18228a239 val=0x800002f4e00002f
+18032f8a4: mov      rcx, [rip+0x1e19cad]                     mem@0x182149558 val=0x20008a61
+18032f8ab: cmp      [rcx+0xe4], 0
+18032f8b2: jne      0x18032f8b9                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x259
+18032f8b4: call     0x1801bad10
+18032f8b9: mov      rdx, [rip+0x1e19c98]                     mem@0x182149558 val=0x20008a61
+18032f8c0: mov      rax, [rdx+0xb8]
+18032f8c7: mov      ecx, [rax+0x8]
+18032f8ca: or       ecx, 1
+18032f8cd: mov      [rax+0x8], ecx
+18032f8d0: cmp      [rip+0x1f5a958], 0                       mem@0x18228a22f val=0xfacf0800002efc00
+18032f8d7: jne      0x18032f910                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x2b0
+18032f8d9: lea      rcx, [rip+0x1e415c8]                     mem@0x182170ea8 val=0x20006a6d
+18032f8e0: call     0x1801baa40
+18032f8e5: lea      rcx, [rip+0x1e19c6c]                     mem@0x182149558 val=0x20008a61
+18032f8ec: call     0x1801baa40
+18032f8f1: lea      rcx, [rip+0x1e1f470]                     mem@0x18214ed68 val=0x2000903f
+18032f8f8: call     0x1801baa40
+18032f8fd: lea      rcx, [rip+0x1e1e264]                     mem@0x18214db68 val=0xa00035ab
+18032f904: call     0x1801baa40
+18032f909: mov      [rip+0x1f5a91f], 1                       mem@0x18228a22f val=0xfacf0800002efc00
+18032f910: mov      rcx, [rip+0x1e19c41]                     mem@0x182149558 val=0x20008a61
+18032f917: cmp      [rcx+0xe4], 0
+18032f91e: jne      0x18032f925                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x2c5
+18032f920: call     0x1801bad10
+18032f925: mov      rax, [rip+0x1e19c2c]                     mem@0x182149558 val=0x20008a61
+18032f92c: mov      rcx, [rax+0xb8]
+18032f933: test     [rcx+0x8], 2
+18032f937: jne      0x18032fa4e                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x3ee
+18032f93d: mov      rcx, [rip+0x1e1f424]                     mem@0x18214ed68 val=0x2000903f
+18032f944: cmp      [rcx+0xe4], 0
+18032f94b: jne      0x18032f952                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x2f2
+18032f94d: call     0x1801bad10
+18032f952: xor      edx, edx
+18032f954: xor      ecx, ecx
+18032f956: call     0x180331990                              -> Assets.Scripts.Saves___Serialization.Progression.Stats.RunStats::GetStat() -> int
+18032f95b: mov      rcx, [rip+0x1e41546]                     mem@0x182170ea8 val=0x20006a6d
+18032f962: mov      ebx, eax
+18032f964: cmp      [rcx+0xe4], 0
+18032f96b: jne      0x18032f979                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x319
+18032f96d: call     0x1801bad10
+18032f972: mov      rcx, [rip+0x1e4152f]                     mem@0x182170ea8 val=0x20006a6d
+18032f979: mov      rcx, [rcx+0xb8]
+18032f980: mov      rdx, [rip+0x1e19bd1]                     mem@0x182149558 val=0x20008a61
+18032f987: movd     xmm0, [rcx]
+18032f98b: cmp      [rdx+0xe4], 0
+18032f992: cvtdq2ps xmm0, xmm0
+18032f995: mulss    xmm0, [rip+0x178323b]                    mem@0x181ab2bd8 val=0x3fe000003fc00000
+18032f99d: cvttss2si edi, xmm0
+18032f9a1: jne      0x18032f9b2                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x352
+18032f9a3: mov      rcx, rdx
+18032f9a6: call     0x1801bad10
+18032f9ab: mov      rdx, [rip+0x1e19ba6]                     mem@0x182149558 val=0x20008a61
+18032f9b2: mov      rax, [rdx+0xb8]
+18032f9b9: mov      ecx, ebx
+18032f9bb: sub      ecx, [rax+0x64]
+18032f9be: cmp      ecx, edi
+18032f9c0: jle      0x18032fa2c                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x3cc
+18032f9c2: cmp      [rdx+0xe4], 0
+18032f9c9: jne      0x18032f9da                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x37a
+18032f9cb: mov      rcx, rdx
+18032f9ce: call     0x1801bad10
+18032f9d3: mov      rdx, [rip+0x1e19b7e]                     mem@0x182149558 val=0x20008a61
+18032f9da: cmp      [rip+0x1f5a858], 0                       mem@0x18228a239 val=0x800002f4e00002f
+18032f9e1: jne      0x18032f9fd                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x39d
+18032f9e3: lea      rcx, [rip+0x1e19b6e]                     mem@0x182149558 val=0x20008a61
+18032f9ea: call     0x1801baa40
+18032f9ef: mov      rdx, [rip+0x1e19b62]                     mem@0x182149558 val=0x20008a61
+18032f9f6: mov      [rip+0x1f5a83c], 1                       mem@0x18228a239 val=0x800002f4e00002f
+18032f9fd: cmp      [rdx+0xe4], 0
+18032fa04: jne      0x18032fa15                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x3b5
+18032fa06: mov      rcx, rdx
+18032fa09: call     0x1801bad10
+18032fa0e: mov      rdx, [rip+0x1e19b43]                     mem@0x182149558 val=0x20008a61
+18032fa15: mov      rax, [rdx+0xb8]
+18032fa1c: mov      ecx, [rax+0x8]
+18032fa1f: or       ecx, 2
+18032fa22: mov      [rax+0x8], ecx
+18032fa25: mov      rdx, [rip+0x1e19b2c]                     mem@0x182149558 val=0x20008a61
+18032fa2c: cmp      [rdx+0xe4], 0
+18032fa33: jne      0x18032fa44                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x3e4
+18032fa35: mov      rcx, rdx
+18032fa38: call     0x1801bad10
+18032fa3d: mov      rdx, [rip+0x1e19b14]                     mem@0x182149558 val=0x20008a61
+18032fa44: mov      rax, [rdx+0xb8]
+18032fa4b: mov      [rax+0x64], ebx
+18032fa4e: cmp      [rip+0x1f5a7db], 0                       mem@0x18228a230 val=0x1facf0800002efc
+18032fa55: jne      0x18032fa8e                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x42e
+18032fa57: lea      rcx, [rip+0x1e12c5a]                     mem@0x1821426b8 val=0x20008467
+18032fa5e: call     0x1801baa40
+18032fa63: lea      rcx, [rip+0x1e1849e]                     mem@0x182147f08 val=0x20008955
+18032fa6a: call     0x1801baa40
+18032fa6f: lea      rcx, [rip+0x1e19ae2]                     mem@0x182149558 val=0x20008a61
+18032fa76: call     0x1801baa40
+18032fa7b: lea      rcx, [rip+0x1e1e06e]                     mem@0x18214daf0 val=0xa00035a9
+18032fa82: call     0x1801baa40
+18032fa87: mov      [rip+0x1f5a7a2], 1                       mem@0x18228a230 val=0x1facf0800002efc
+18032fa8e: mov      rcx, [rip+0x1e19ac3]                     mem@0x182149558 val=0x20008a61
+18032fa95: cmp      [rcx+0xe4], 0
+18032fa9c: jne      0x18032faa3                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x443
+18032fa9e: call     0x1801bad10
+18032faa3: mov      rax, [rip+0x1e19aae]                     mem@0x182149558 val=0x20008a61
+18032faaa: mov      rcx, [rax+0xb8]
+18032fab1: test     [rcx+0x8], 4
+18032fab5: jne      0x18032fbcb                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x56b
+18032fabb: mov      rax, [rip+0x1e12bf6]                     mem@0x1821426b8 val=0x20008467
+18032fac2: mov      rcx, [rax+0xb8]
+18032fac9: mov      rax, [rcx+0x8]
+18032facd: test     rax, rax
+18032fad0: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032fad6: mov      rcx, [rax+0x78]
+18032fada: test     rcx, rcx
+18032fadd: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032fae3: mov      rax, [rip+0x1e1841e]                     mem@0x182147f08 val=0x20008955
+18032faea: mov      ebx, [rcx+0x68]
+18032faed: cmp      [rax+0xe4], 0
+18032faf4: jne      0x18032fb05                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x4a5
+18032faf6: mov      rcx, rax
+18032faf9: call     0x1801bad10
+18032fafe: mov      rax, [rip+0x1e18403]                     mem@0x182147f08 val=0x20008955
+18032fb05: mov      rax, [rax+0xb8]
+18032fb0c: mov      rcx, [rip+0x1e19a45]                     mem@0x182149558 val=0x20008a61
+18032fb13: movd     xmm0, [rax+0x8]
+18032fb18: cmp      [rcx+0xe4], 0
+18032fb1f: cvtdq2ps xmm0, xmm0
+18032fb22: mulss    xmm0, [rip+0x17831a6]                    mem@0x181ab2cd0 val=0x40490fdb3f8ccccd
+18032fb2a: cvttss2si edi, xmm0
+18032fb2e: jne      0x18032fb35                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x4d5
+18032fb30: call     0x1801bad10
+18032fb35: mov      rdx, [rip+0x1e19a1c]                     mem@0x182149558 val=0x20008a61
+18032fb3c: mov      ecx, ebx
+18032fb3e: mov      rax, [rdx+0xb8]
+18032fb45: sub      ecx, [rax+0x68]
+18032fb48: cmp      ecx, edi
+18032fb4a: jle      0x18032fba5                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x545
+18032fb4c: cmp      [rdx+0xe4], 0
+18032fb53: jne      0x18032fb5d                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x4fd
+18032fb55: mov      rcx, rdx
+18032fb58: call     0x1801bad10
+18032fb5d: cmp      [rip+0x1f5a6d5], 0                       mem@0x18228a239 val=0x800002f4e00002f
+18032fb64: jne      0x18032fb79                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x519
+18032fb66: lea      rcx, [rip+0x1e199eb]                     mem@0x182149558 val=0x20008a61
+18032fb6d: call     0x1801baa40
+18032fb72: mov      [rip+0x1f5a6c0], 1                       mem@0x18228a239 val=0x800002f4e00002f
+18032fb79: mov      rcx, [rip+0x1e199d8]                     mem@0x182149558 val=0x20008a61
+18032fb80: cmp      [rcx+0xe4], 0
+18032fb87: jne      0x18032fb8e                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x52e
+18032fb89: call     0x1801bad10
+18032fb8e: mov      rdx, [rip+0x1e199c3]                     mem@0x182149558 val=0x20008a61
+18032fb95: mov      rax, [rdx+0xb8]
+18032fb9c: mov      ecx, [rax+0x8]
+18032fb9f: or       ecx, 4
+18032fba2: mov      [rax+0x8], ecx
+18032fba5: mov      rcx, [rip+0x1e199ac]                     mem@0x182149558 val=0x20008a61
+18032fbac: cmp      [rcx+0xe4], 0
+18032fbb3: jne      0x18032fbba                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x55a
+18032fbb5: call     0x1801bad10
+18032fbba: mov      rax, [rip+0x1e19997]                     mem@0x182149558 val=0x20008a61
+18032fbc1: mov      rdx, [rax+0xb8]
+18032fbc8: mov      [rdx+0x68], ebx
+18032fbcb: cmp      [rip+0x1f5a65f], 0                       mem@0x18228a231 val=0x2001facf0800002e
+18032fbd2: jne      0x18032fc0b                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x5ab
+18032fbd4: lea      rcx, [rip+0x1e12add]                     mem@0x1821426b8 val=0x20008467
+18032fbdb: call     0x1801baa40
+18032fbe0: lea      rcx, [rip+0x1e182b1]                     mem@0x182147e98 val=0x2000894d
+18032fbe7: call     0x1801baa40
+18032fbec: lea      rcx, [rip+0x1e19965]                     mem@0x182149558 val=0x20008a61
+18032fbf3: call     0x1801baa40
+18032fbf8: lea      rcx, [rip+0x1e25201]                     mem@0x182154e00 val=0xa000223f
+18032fbff: call     0x1801baa40
+18032fc04: mov      [rip+0x1f5a626], 1                       mem@0x18228a231 val=0x2001facf0800002e
+18032fc0b: mov      rcx, [rip+0x1e19946]                     mem@0x182149558 val=0x20008a61
+18032fc12: cmp      [rcx+0xe4], 0
+18032fc19: jne      0x18032fc20                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x5c0
+18032fc1b: call     0x1801bad10
+18032fc20: mov      rax, [rip+0x1e19931]                     mem@0x182149558 val=0x20008a61
+18032fc27: mov      rcx, [rax+0xb8]
+18032fc2e: test     [rcx+0x8], 8
+18032fc32: jne      0x18032fd23                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6c3
+18032fc38: mov      rax, [rip+0x1e12a79]                     mem@0x1821426b8 val=0x20008467
+18032fc3f: mov      rcx, [rax+0xb8]
+18032fc46: mov      rax, [rcx+0x8]
+18032fc4a: test     rax, rax
+18032fc4d: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032fc53: mov      rbx, [rax+0x78]
+18032fc57: test     rbx, rbx
+18032fc5a: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032fc60: mov      rax, [rip+0x1e18231]                     mem@0x182147e98 val=0x2000894d
+18032fc67: mov      rbx, [rbx+0x40]
+18032fc6b: cmp      [rax+0xe4], 0
+18032fc72: jne      0x18032fc83                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x623
+18032fc74: mov      rcx, rax
+18032fc77: call     0x1801bad10
+18032fc7c: mov      rax, [rip+0x1e18215]                     mem@0x182147e98 val=0x2000894d
+18032fc83: mov      rax, [rax+0xb8]
+18032fc8a: movd     xmm1, [rax]
+18032fc8e: cvtdq2ps xmm1, xmm1
+18032fc91: test     rbx, rbx
+18032fc94: je       0x18032fd39                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6d9
+18032fc9a: movd     xmm0, [rbx+0x10]
+18032fc9f: mulss    xmm1, [rip+0x1783269]                    mem@0x181ab2f10 val=0x3ff333333f99999a
+18032fca7: cvtdq2ps xmm0, xmm0
+18032fcaa: comiss   xmm0, xmm1
+18032fcad: ja       0x18032fcc6                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x666
+18032fcaf: movd     xmm0, [rbx+0x14]
+18032fcb4: cvtdq2ps xmm0, xmm0
+18032fcb7: comiss   xmm0, xmm1
+18032fcba: ja       0x18032fcc6                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x666
+18032fcbc: movss    xmm0, [rbx+0x20]
+18032fcc1: comiss   xmm0, xmm1
+18032fcc4: jbe      0x18032fd23                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6c3
+18032fcc6: mov      rcx, [rip+0x1e1988b]                     mem@0x182149558 val=0x20008a61
+18032fccd: cmp      [rcx+0xe4], 0
+18032fcd4: jne      0x18032fcdb                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x67b
+18032fcd6: call     0x1801bad10
+18032fcdb: cmp      [rip+0x1f5a557], 0                       mem@0x18228a239 val=0x800002f4e00002f
+18032fce2: jne      0x18032fcf7                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x697
+18032fce4: lea      rcx, [rip+0x1e1986d]                     mem@0x182149558 val=0x20008a61
+18032fceb: call     0x1801baa40
+18032fcf0: mov      [rip+0x1f5a542], 1                       mem@0x18228a239 val=0x800002f4e00002f
+18032fcf7: mov      rcx, [rip+0x1e1985a]                     mem@0x182149558 val=0x20008a61
+18032fcfe: cmp      [rcx+0xe4], 0
+18032fd05: jne      0x18032fd0c                              -> Assets.Scripts.Tools.Potato::Update() -> void +0x6ac
+18032fd07: call     0x1801bad10
+18032fd0c: mov      rdx, [rip+0x1e19845]                     mem@0x182149558 val=0x20008a61
+18032fd13: mov      rax, [rdx+0xb8]
+18032fd1a: mov      ecx, [rax+0x8]
+18032fd1d: or       ecx, 8
+18032fd20: mov      [rax+0x8], ecx
+18032fd23: xor      ecx, ecx
+18032fd25: call     0x180330090                              -> Assets.Scripts.Tools.Potato::VerifyKillCountPerMinute() -> void
+18032fd2a: mov      rdi, [rsp+0x30]
+18032fd2f: mov      rbx, [rsp+0x40]
+18032fd34: add      rsp, 0x38
+18032fd38: ret
+18032fd39: call     0x1801bac80
+18032fd3e: int3
+18032fd3f: int3
+18032fd40: sub      rsp, 0x28
+18032fd44: cmp      [rip+0x1f5a4e5], 0                       mem@0x18228a230 val=0x1facf0800002efc
+18032fd4b: jne      0x18032fd84                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x44
+18032fd4d: lea      rcx, [rip+0x1e12964]                     mem@0x1821426b8 val=0x20008467
+18032fd54: call     0x1801baa40
+18032fd59: lea      rcx, [rip+0x1e181a8]                     mem@0x182147f08 val=0x20008955
+18032fd60: call     0x1801baa40
+18032fd65: lea      rcx, [rip+0x1e197ec]                     mem@0x182149558 val=0x20008a61
+18032fd6c: call     0x1801baa40
+18032fd71: lea      rcx, [rip+0x1e1dd78]                     mem@0x18214daf0 val=0xa00035a9
+18032fd78: call     0x1801baa40
+18032fd7d: mov      [rip+0x1f5a4ac], 1                       mem@0x18228a230 val=0x1facf0800002efc
+18032fd84: mov      rdx, [rip+0x1e197cd]                     mem@0x182149558 val=0x20008a61
+18032fd8b: cmp      [rdx+0xe4], 0
+18032fd92: jne      0x18032fda3                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x63
+18032fd94: mov      rcx, rdx
+18032fd97: call     0x1801bad10
+18032fd9c: mov      rdx, [rip+0x1e197b5]                     mem@0x182149558 val=0x20008a61
+18032fda3: mov      rax, [rdx+0xb8]
+18032fdaa: test     [rax+0x8], 4
+18032fdae: jne      0x18032fee8                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x1a8
+18032fdb4: mov      rax, [rip+0x1e128fd]                     mem@0x1821426b8 val=0x20008467
+18032fdbb: mov      rcx, [rax+0xb8]
+18032fdc2: mov      rax, [rcx+0x8]
+18032fdc6: test     rax, rax
+18032fdc9: je       0x18032feed                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x1ad
+18032fdcf: mov      rcx, [rax+0x78]
+18032fdd3: test     rcx, rcx
+18032fdd6: je       0x18032feed                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x1ad
+18032fddc: mov      rax, [rip+0x1e18125]                     mem@0x182147f08 val=0x20008955
+18032fde3: mov      [rsp+0x30], rbx
+18032fde8: mov      ebx, [rcx+0x68]
+18032fdeb: mov      [rsp+0x20], rdi
+18032fdf0: cmp      [rax+0xe4], 0
+18032fdf7: jne      0x18032fe0f                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0xcf
+18032fdf9: mov      rcx, rax
+18032fdfc: call     0x1801bad10
+18032fe01: mov      rax, [rip+0x1e18100]                     mem@0x182147f08 val=0x20008955
+18032fe08: mov      rdx, [rip+0x1e19749]                     mem@0x182149558 val=0x20008a61
+18032fe0f: cmp      [rdx+0xe4], 0
+18032fe16: mov      rax, [rax+0xb8]
+18032fe1d: movd     xmm0, [rax+0x8]
+18032fe22: cvtdq2ps xmm0, xmm0
+18032fe25: mulss    xmm0, [rip+0x1782ea3]                    mem@0x181ab2cd0 val=0x40490fdb3f8ccccd
+18032fe2d: cvttss2si edi, xmm0
+18032fe31: jne      0x18032fe42                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x102
+18032fe33: mov      rcx, rdx
+18032fe36: call     0x1801bad10
+18032fe3b: mov      rdx, [rip+0x1e19716]                     mem@0x182149558 val=0x20008a61
+18032fe42: mov      rax, [rdx+0xb8]
+18032fe49: mov      ecx, ebx
+18032fe4b: sub      ecx, [rax+0x68]
+18032fe4e: cmp      ecx, edi
+18032fe50: mov      rdi, [rsp+0x20]
+18032fe55: jle      0x18032fec1                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x181
+18032fe57: cmp      [rdx+0xe4], 0
+18032fe5e: jne      0x18032fe6f                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x12f
+18032fe60: mov      rcx, rdx
+18032fe63: call     0x1801bad10
+18032fe68: mov      rdx, [rip+0x1e196e9]                     mem@0x182149558 val=0x20008a61
+18032fe6f: cmp      [rip+0x1f5a3c3], 0                       mem@0x18228a239 val=0x800002f4e00002f
+18032fe76: jne      0x18032fe92                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x152
+18032fe78: lea      rcx, [rip+0x1e196d9]                     mem@0x182149558 val=0x20008a61
+18032fe7f: call     0x1801baa40
+18032fe84: mov      rdx, [rip+0x1e196cd]                     mem@0x182149558 val=0x20008a61
+18032fe8b: mov      [rip+0x1f5a3a7], 1                       mem@0x18228a239 val=0x800002f4e00002f
+18032fe92: cmp      [rdx+0xe4], 0
+18032fe99: jne      0x18032feaa                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x16a
+18032fe9b: mov      rcx, rdx
+18032fe9e: call     0x1801bad10
+18032fea3: mov      rdx, [rip+0x1e196ae]                     mem@0x182149558 val=0x20008a61
+18032feaa: mov      rax, [rdx+0xb8]
+18032feb1: mov      ecx, [rax+0x8]
+18032feb4: or       ecx, 4
+18032feb7: mov      [rax+0x8], ecx
+18032feba: mov      rdx, [rip+0x1e19697]                     mem@0x182149558 val=0x20008a61
+18032fec1: cmp      [rdx+0xe4], 0
+18032fec8: jne      0x18032fed9                              -> Assets.Scripts.Tools.Potato::VerifyGold() -> void +0x199
+18032feca: mov      rcx, rdx
+18032fecd: call     0x1801bad10
+18032fed2: mov      rdx, [rip+0x1e1967f]                     mem@0x182149558 val=0x20008a61
+18032fed9: mov      rax, [rdx+0xb8]
+18032fee0: mov      [rax+0x68], ebx
+18032fee3: mov      rbx, [rsp+0x30]
+18032fee8: add      rsp, 0x28
+18032feec: ret
+18032feed: call     0x1801bac80
+18032fef2: int3
+

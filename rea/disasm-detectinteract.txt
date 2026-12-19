@@ -1,0 +1,412 @@
+﻿====================================================================================================
+[41998] 0x18035e600  Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::Awake() -> void
+18035e600: sub      rsp, 0x28
+18035e604: mov      rcx, [rcx+0x38]
+18035e608: test     rcx, rcx
+18035e60b: je       0x18035e639                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::Awake() -> void +0x39
+18035e60d: xor      edx, edx
+18035e60f: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+18035e614: test     rax, rax
+18035e617: je       0x18035e639                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::Awake() -> void +0x39
+18035e619: xor      edx, edx
+18035e61b: mov      rcx, rax
+18035e61e: call     0x18176c850                              -> UnityEngine.Transform::get_parent() -> UnityEngine.Transform | UnityEngine.Transform::get_parentInternal() -> UnityEngine.Transform
+18035e623: test     rax, rax
+18035e626: je       0x18035e639                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::Awake() -> void +0x39
+18035e628: xor      r8d, r8d
+18035e62b: xor      edx, edx
+18035e62d: mov      rcx, rax
+18035e630: add      rsp, 0x28
+18035e634: jmp      0x18176de20                              -> UnityEngine.Transform::set_parentInternal() -> void | UnityEngine.Transform::SetParent() -> void
+18035e639: call     0x1801bac80
+18035e63e: int3
+18035e63f: int3
+18035e640: sub      rsp, 0x28
+18035e644: cmp      [rip+0x1f2bdec], 0                       mem@0x18228a437 val=0x3b6001facf0800
+18035e64b: jne      0x18035e66c                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x2c
+18035e64d: lea      rcx, [rip+0x1de4064]                     mem@0x1821426b8 val=0x20008467
+18035e654: call     0x1801baa40
+18035e659: lea      rcx, [rip+0x1e04160]                     mem@0x1821627c0 val=0x2000a229
+18035e660: call     0x1801baa40
+18035e665: mov      [rip+0x1f2bdcb], 1                       mem@0x18228a437 val=0x3b6001facf0800
+18035e66c: mov      rax, [rip+0x1e0414d]                     mem@0x1821627c0 val=0x2000a229
+18035e673: mov      rcx, [rax+0xb8]
+18035e67a: mov      rax, [rcx]
+18035e67d: test     rax, rax
+18035e680: je       0x18035e6bf                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x7f
+18035e682: mov      rax, [rax+0x30]
+18035e686: test     rax, rax
+18035e689: je       0x18035e6bf                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x7f
+18035e68b: cmp      [rax+0x50], 0
+18035e68f: jne      0x18035e6b8                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x78
+18035e691: mov      rax, [rip+0x1de4020]                     mem@0x1821426b8 val=0x20008467
+18035e698: mov      rcx, [rax+0xb8]
+18035e69f: mov      rax, [rcx+0x8]
+18035e6a3: test     rax, rax
+18035e6a6: je       0x18035e6bf                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x7f
+18035e6a8: cmp      [rax+0xf8], 0
+18035e6af: jne      0x18035e6b8                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x78
+18035e6b1: mov      al, 1
+18035e6b3: add      rsp, 0x28
+18035e6b7: ret
+18035e6b8: xor      al, al
+18035e6ba: add      rsp, 0x28
+18035e6be: ret
+18035e6bf: call     0x1801bac80
+18035e6c4: int3
+
+====================================================================================================
+[42001] 0x18035e640  Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool
+18035e640: sub      rsp, 0x28
+18035e644: cmp      [rip+0x1f2bdec], 0                       mem@0x18228a437 val=0x3b6001facf0800
+18035e64b: jne      0x18035e66c                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x2c
+18035e64d: lea      rcx, [rip+0x1de4064]                     mem@0x1821426b8 val=0x20008467
+18035e654: call     0x1801baa40
+18035e659: lea      rcx, [rip+0x1e04160]                     mem@0x1821627c0 val=0x2000a229
+18035e660: call     0x1801baa40
+18035e665: mov      [rip+0x1f2bdcb], 1                       mem@0x18228a437 val=0x3b6001facf0800
+18035e66c: mov      rax, [rip+0x1e0414d]                     mem@0x1821627c0 val=0x2000a229
+18035e673: mov      rcx, [rax+0xb8]
+18035e67a: mov      rax, [rcx]
+18035e67d: test     rax, rax
+18035e680: je       0x18035e6bf                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x7f
+18035e682: mov      rax, [rax+0x30]
+18035e686: test     rax, rax
+18035e689: je       0x18035e6bf                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x7f
+18035e68b: cmp      [rax+0x50], 0
+18035e68f: jne      0x18035e6b8                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x78
+18035e691: mov      rax, [rip+0x1de4020]                     mem@0x1821426b8 val=0x20008467
+18035e698: mov      rcx, [rax+0xb8]
+18035e69f: mov      rax, [rcx+0x8]
+18035e6a3: test     rax, rax
+18035e6a6: je       0x18035e6bf                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x7f
+18035e6a8: cmp      [rax+0xf8], 0
+18035e6af: jne      0x18035e6b8                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::CanInteract() -> bool +0x78
+18035e6b1: mov      al, 1
+18035e6b3: add      rsp, 0x28
+18035e6b7: ret
+18035e6b8: xor      al, al
+18035e6ba: add      rsp, 0x28
+18035e6be: ret
+18035e6bf: call     0x1801bac80
+18035e6c4: int3
+
+====================================================================================================
+[42000] 0x18035f0c0  Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void
+18035f0c0: push     rbx
+18035f0c2: sub      rsp, 0x20
+18035f0c6: cmp      [rip+0x1f2b369], 0                       mem@0x18228a436 val=0x3b6001facf080000
+18035f0cd: mov      rbx, rcx
+18035f0d0: jne      0x18035f0f1                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x31
+18035f0d2: lea      rcx, [rip+0x1e0ece7]                     mem@0x18216ddc0 val=0x20006567
+18035f0d9: call     0x1801baa40
+18035f0de: lea      rcx, [rip+0x1de57f3]                     mem@0x1821448d8 val=0x20008661
+18035f0e5: call     0x1801baa40
+18035f0ea: mov      [rip+0x1f2b345], 1                       mem@0x18228a436 val=0x3b6001facf080000
+18035f0f1: cmp      [rip+0x1f2b33f], 0                       mem@0x18228a437 val=0x3b6001facf0800
+18035f0f8: jne      0x18035f119                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x59
+18035f0fa: lea      rcx, [rip+0x1de35b7]                     mem@0x1821426b8 val=0x20008467
+18035f101: call     0x1801baa40
+18035f106: lea      rcx, [rip+0x1e036b3]                     mem@0x1821627c0 val=0x2000a229
+18035f10d: call     0x1801baa40
+18035f112: mov      [rip+0x1f2b31e], 1                       mem@0x18228a437 val=0x3b6001facf0800
+18035f119: mov      rax, [rip+0x1e036a0]                     mem@0x1821627c0 val=0x2000a229
+18035f120: mov      [rsp+0x38], rdi
+18035f125: mov      rcx, [rax+0xb8]
+18035f12c: mov      rax, [rcx]
+18035f12f: test     rax, rax
+18035f132: je       0x18035f237                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x177
+18035f138: mov      rax, [rax+0x30]
+18035f13c: test     rax, rax
+18035f13f: je       0x18035f237                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x177
+18035f145: cmp      [rax+0x50], 0
+18035f149: jne      0x18035f22c                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x16c
+18035f14f: mov      rax, [rip+0x1de3562]                     mem@0x1821426b8 val=0x20008467
+18035f156: mov      rcx, [rax+0xb8]
+18035f15d: mov      rax, [rcx+0x8]
+18035f161: test     rax, rax
+18035f164: je       0x18035f237                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x177
+18035f16a: cmp      [rax+0xf8], 0
+18035f171: jne      0x18035f22c                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x16c
+18035f177: mov      rcx, [rip+0x1de575a]                     mem@0x1821448d8 val=0x20008661
+18035f17e: mov      rdi, [rbx+0x28]
+18035f182: cmp      [rcx+0xe4], 0
+18035f189: jne      0x18035f190                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0xd0
+18035f18b: call     0x1801bad10
+18035f190: xor      r8d, r8d
+18035f193: xor      edx, edx
+18035f195: mov      rcx, rdi
+18035f198: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+18035f19d: test     al, al
+18035f19f: jne      0x18035f22c                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x16c
+18035f1a5: mov      rcx, [rbx+0x28]
+18035f1a9: test     rcx, rcx
+18035f1ac: je       0x18035f237                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x177
+18035f1b2: mov      rax, [rcx]
+18035f1b5: mov      [rsp+0x30], rsi
+18035f1ba: mov      rdx, [rax+0x180]
+18035f1c1: call     [rax+0x178]
+18035f1c7: mov      rcx, [rip+0x1de570a]                     mem@0x1821448d8 val=0x20008661
+18035f1ce: movzx    esi, al
+18035f1d1: mov      rdi, [rbx+0x28]
+18035f1d5: cmp      [rcx+0xe4], 0
+18035f1dc: jne      0x18035f1e3                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x123
+18035f1de: call     0x1801bad10
+18035f1e3: xor      r8d, r8d
+18035f1e6: xor      edx, edx
+18035f1e8: mov      rcx, rdi
+18035f1eb: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+18035f1f0: test     al, al
+18035f1f2: je       0x18035f1fe                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x13e
+18035f1f4: xor      edx, edx
+18035f1f6: mov      rcx, rbx
+18035f1f9: call     0x18035f020                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::StopHovering() -> void
+18035f1fe: mov      rax, [rip+0x1e0ebbb]                     mem@0x18216ddc0 val=0x20006567
+18035f205: mov      rcx, [rax+0xb8]
+18035f20c: mov      rax, [rcx]
+18035f20f: test     rax, rax
+18035f212: je       0x18035f227                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract() -> void +0x167
+18035f214: mov      r9, [rax+0x28]
+18035f218: movzx    r8d, sil
+18035f21c: mov      rdx, [rbx+0x28]
+18035f220: mov      rcx, [rax+0x40]
+18035f224: call     [rax+0x18]
+18035f227: mov      rsi, [rsp+0x30]
+18035f22c: mov      rdi, [rsp+0x38]
+18035f231: add      rsp, 0x20
+18035f235: pop      rbx
+18035f236: ret
+18035f237: call     0x1801bac80
+18035f23c: int3
+
+====================================================================================================
+[41999] 0x18035e6d0  Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void
+18035e6d0: push     rbx
+18035e6d2: sub      rsp, 0xb0
+18035e6d9: cmp      [rip+0x1f2bd55], 0                       mem@0x18228a435 val=0x6001facf0800003b
+18035e6e0: mov      rbx, rcx
+18035e6e3: jne      0x18035e71c                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x4c
+18035e6e5: lea      rcx, [rip+0x1de4e24]                     mem@0x182143510 val=0xc0029f59
+18035e6ec: call     0x1801baa40
+18035e6f1: lea      rcx, [rip+0x1de61e0]                     mem@0x1821448d8 val=0x20008661
+18035e6f8: call     0x1801baa40
+18035e6fd: lea      rcx, [rip+0x1de8c34]                     mem@0x182147338 val=0x200088cb
+18035e704: call     0x1801baa40
+18035e709: lea      rcx, [rip+0x1dfc518]                     mem@0x18215ac28 val=0xa00023d1
+18035e710: call     0x1801baa40
+18035e715: mov      [rip+0x1f2bd19], 1                       mem@0x18228a435 val=0x6001facf0800003b
+18035e71c: mov      [rsp+0xc0], rbp
+18035e724: xor      edx, edx
+18035e726: mov      [rsp+0xc8], rsi
+18035e72e: mov      rcx, rbx
+18035e731: mov      [rsp+0xd0], rdi
+18035e739: mov      [rsp+0xa8], r14
+18035e741: mov      [rsp+0xa0], r15
+18035e749: movaps   [rsp+0x90], xmm6
+18035e751: movaps   [rsp+0x80], xmm7
+18035e759: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+18035e75e: test     rax, rax
+18035e761: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e767: xor      r8d, r8d
+18035e76a: lea      rcx, [rsp+0x40]
+18035e76f: mov      rdx, rax
+18035e772: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+18035e777: mov      ecx, [rbx+0x24]
+18035e77a: xor      edx, edx
+18035e77c: movss    xmm7, [rbx+0x20]
+18035e781: movsd    xmm6, [rax]
+18035e785: mov      edi, [rax+0x8]
+18035e788: call     0x18175d2f0                              -> UnityEngine.UIElements.EasingFunction::op_Implicit() -> UnityEngine.UIElements.EasingFunction | UnityEngine.LayerMask::op_Implicit() -> int
+18035e78d: mov      rcx, [rip+0x1de8ba4]                     mem@0x182147338 val=0x200088cb
+18035e794: mov      esi, eax
+18035e796: cmp      [rcx+0xe4], 0
+18035e79d: jne      0x18035e7a4                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0xd4
+18035e79f: call     0x1801bad10
+18035e7a4: xor      r9d, r9d
+18035e7a7: movsd    [rsp+0x20], xmm6
+18035e7ad: mov      r8d, esi
+18035e7b0: mov      [rsp+0x28], edi
+18035e7b4: movaps   xmm1, xmm7
+18035e7b7: lea      rcx, [rsp+0x20]
+18035e7bc: call     0x1817bf9b0                              -> UnityEngine.Physics::OverlapSphere() -> UnityEngine.Collider[]
+18035e7c1: mov      rcx, [rip+0x1de6110]                     mem@0x1821448d8 val=0x20008661
+18035e7c8: mov      rbp, rax
+18035e7cb: mov      rdi, [rbx+0x28]
+18035e7cf: cmp      [rcx+0xe4], 0
+18035e7d6: jne      0x18035e7dd                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x10d
+18035e7d8: call     0x1801bad10
+18035e7dd: xor      r8d, r8d
+18035e7e0: xor      edx, edx
+18035e7e2: mov      rcx, rdi
+18035e7e5: call     0x181761f10                              -> UnityEngine.Object::op_Inequality() -> bool
+18035e7ea: test     al, al
+18035e7ec: je       0x18035e818                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x148
+18035e7ee: mov      rcx, [rbx+0x28]
+18035e7f2: test     rcx, rcx
+18035e7f5: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e7fb: mov      rdx, [rip+0x1dfc426]                     mem@0x18215ac28 val=0xa00023d1
+18035e802: xor      r8d, r8d
+18035e805: call     0x181756ba0                              -> UnityEngine.Component::CompareTag() -> bool
+18035e80a: test     al, al
+18035e80c: jne      0x18035e818                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x148
+18035e80e: xor      edx, edx
+18035e810: mov      rcx, rbx
+18035e813: call     0x18035f020                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::StopHovering() -> void
+18035e818: test     rbp, rbp
+18035e81b: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e821: movss    xmm7, [rip+0x17546cb]                    mem@0x181ab2ef4 val=0x7f7fffff
+18035e829: xor      r15d, r15d
+18035e82c: xor      edi, edi
+18035e82e: xor      eax, eax
+18035e830: cmp      eax, [rbp+0x18]
+18035e833: jge      0x18035e9ae                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x2de
+18035e839: cmp      edi, [rbp+0x18]
+18035e83c: jae      0x18035ec7b                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5ab
+18035e842: movsxd   rax, edi
+18035e845: mov      rsi, [rbprax*8+0x20]
+18035e84a: test     rsi, rsi
+18035e84d: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e853: xor      edx, edx
+18035e855: mov      rcx, rsi
+18035e858: call     0x181757400                              -> UnityEngine.Component::get_gameObject() -> UnityEngine.GameObject
+18035e85d: test     rax, rax
+18035e860: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e866: mov      rdx, [rip+0x1dfc3bb]                     mem@0x18215ac28 val=0xa00023d1
+18035e86d: xor      r8d, r8d
+18035e870: mov      rcx, rax
+18035e873: call     0x18175ac10                              -> UnityEngine.GameObject::CompareTag() -> bool
+18035e878: test     al, al
+18035e87a: je       0x18035e9a5                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x2d5
+18035e880: xor      edx, edx
+18035e882: mov      rcx, rbx
+18035e885: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+18035e88a: test     rax, rax
+18035e88d: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e893: xor      r8d, r8d
+18035e896: lea      rcx, [rsp+0x50]
+18035e89b: mov      rdx, rax
+18035e89e: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+18035e8a3: xor      edx, edx
+18035e8a5: mov      rcx, rbx
+18035e8a8: movsd    xmm6, [rax]
+18035e8ac: mov      r14d, [rax+0x8]
+18035e8b0: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+18035e8b5: test     rax, rax
+18035e8b8: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e8be: xor      r8d, r8d
+18035e8c1: lea      rcx, [rsp+0x60]
+18035e8c6: mov      rdx, rax
+18035e8c9: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+18035e8ce: xor      r9d, r9d
+18035e8d1: lea      r8, [rsp+0x20]
+18035e8d6: mov      rdx, rsi
+18035e8d9: lea      rcx, [rsp+0x70]
+18035e8de: movsd    xmm0, [rax]
+18035e8e2: mov      eax, [rax+0x8]
+18035e8e5: movsd    [rsp+0x20], xmm0
+18035e8eb: mov      [rsp+0x28], eax
+18035e8ef: call     0x1817bcca0                              -> UnityEngine.Collider::ClosestPoint() -> UnityEngine.Vector3
+18035e8f4: xor      r8d, r8d
+18035e8f7: movsd    [rsp+0x40], xmm6
+18035e8fd: lea      rdx, [rsp+0x30]
+18035e902: mov      [rsp+0x48], r14d
+18035e907: lea      rcx, [rsp+0x40]
+18035e90c: movsd    xmm0, [rax]
+18035e910: mov      eax, [rax+0x8]
+18035e913: movsd    [rsp+0x30], xmm0
+18035e919: mov      [rsp+0x38], eax
+18035e91d: call     0x180280580                              -> UnityEngine.Mathf::PingPong() -> float +0x570
+18035e922: movaps   xmm6, xmm0
+18035e925: comiss   xmm7, xmm6
+18035e928: jbe      0x18035e9a5                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x2d5
+18035e92a: xor      edx, edx
+18035e92c: mov      rcx, rsi
+18035e92f: call     0x181757400                              -> UnityEngine.Component::get_gameObject() -> UnityEngine.GameObject
+18035e934: test     rax, rax
+18035e937: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e93d: mov      rdx, [rip+0x1de4bcc]                     mem@0x182143510 val=0xc0029f59
+18035e944: mov      rcx, rax
+18035e947: call     0x1804d3dd0                              -> UnityEngine.Color::GetHashCode() -> int +0xd070
+18035e94c: mov      rcx, [rip+0x1de5f85]                     mem@0x1821448d8 val=0x20008661
+18035e953: mov      r14, rax
+18035e956: cmp      [rcx+0xe4], 0
+18035e95d: jne      0x18035e964                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x294
+18035e95f: call     0x1801bad10
+18035e964: xor      r8d, r8d
+18035e967: xor      edx, edx
+18035e969: mov      rcx, r14
+18035e96c: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+18035e971: test     al, al
+18035e973: jne      0x18035e9a5                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x2d5
+18035e975: test     r14, r14
+18035e978: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e97e: mov      rax, [r14]
+18035e981: mov      rcx, r14
+18035e984: mov      rdx, [rax+0x1b0]
+18035e98b: call     [rax+0x1a8]
+18035e991: test     al, al
+18035e993: je       0x18035e9a5                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x2d5
+18035e995: xor      edx, edx
+18035e997: mov      rcx, rsi
+18035e99a: call     0x181757400                              -> UnityEngine.Component::get_gameObject() -> UnityEngine.GameObject
+18035e99f: mov      r15, rax
+18035e9a2: movaps   xmm7, xmm6
+18035e9a5: inc      edi
+18035e9a7: mov      eax, edi
+18035e9a9: jmp      0x18035e830                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x160
+18035e9ae: mov      rcx, [rip+0x1de5f23]                     mem@0x1821448d8 val=0x20008661
+18035e9b5: mov      rdi, [rbx+0x28]
+18035e9b9: cmp      [rcx+0xe4], 0
+18035e9c0: jne      0x18035e9c7                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x2f7
+18035e9c2: call     0x1801bad10
+18035e9c7: xor      r8d, r8d
+18035e9ca: xor      edx, edx
+18035e9cc: mov      rcx, rdi
+18035e9cf: call     0x181761f10                              -> UnityEngine.Object::op_Inequality() -> bool
+18035e9d4: test     al, al
+18035e9d6: je       0x18035ea20                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x350
+18035e9d8: mov      rcx, [rbx+0x28]
+18035e9dc: test     rcx, rcx
+18035e9df: je       0x18035ec81                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x5b1
+18035e9e5: xor      edx, edx
+18035e9e7: call     0x181757400                              -> UnityEngine.Component::get_gameObject() -> UnityEngine.GameObject
+18035e9ec: mov      rcx, [rip+0x1de5ee5]                     mem@0x1821448d8 val=0x20008661
+18035e9f3: mov      rdi, rax
+18035e9f6: cmp      [rcx+0xe4], 0
+18035e9fd: jne      0x18035ea04                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x334
+18035e9ff: call     0x1801bad10
+18035ea04: xor      r8d, r8d
+18035ea07: mov      rdx, rdi
+18035ea0a: mov      rcx, r15
+18035ea0d: call     0x181761f10                              -> UnityEngine.Object::op_Inequality() -> bool
+18035ea12: test     al, al
+18035ea14: je       0x18035ea20                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x350
+18035ea16: xor      edx, edx
+18035ea18: mov      rcx, rbx
+18035ea1b: call     0x18035f020                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::StopHovering() -> void
+18035ea20: mov      rcx, [rip+0x1de5eb1]                     mem@0x1821448d8 val=0x20008661
+18035ea27: cmp      [rcx+0xe4], 0
+18035ea2e: jne      0x18035ea35                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x365
+18035ea30: call     0x1801bad10
+18035ea35: xor      r8d, r8d
+18035ea38: xor      edx, edx
+18035ea3a: mov      rcx, r15
+18035ea3d: call     0x181761f10                              -> UnityEngine.Object::op_Inequality() -> bool
+18035ea42: test     al, al
+18035ea44: jne      0x18035ea9a                              -> Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::FixedUpdate() -> void +0x3ca
+18035ea46: lea      rcx, [rbx+0x28]
+18035ea4a: mov      [rbx+0x28], 0
+18035ea52: xor      edx, edx
+18035ea54: call     0x1801b9ea0
+18035ea59: movaps   xmm7, [rsp+0x80]
+18035ea61: movaps   xmm6, [rsp+0x90]
+18035ea69: mov      r15, [rsp+0xa0]
+
+====================================================================================================
+[42007] 0x18035f510  Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::.ctor() -> void
+18035f510: xor      edx, edx
+18035f512: mov      [rcx+0x20], 0x40a00000
+18035f519: mov      [rcx+0x4c], 0x3e99999a
+18035f520: jmp      0x181756690                              -> UnityEngine.Behaviour::.ctor() -> void | UnityEngine.Component::.ctor() -> void
+18035f525: int3
+

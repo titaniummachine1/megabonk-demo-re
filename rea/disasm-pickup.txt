@@ -1,0 +1,643 @@
+﻿====================================================================================================
+[38809] 0x1802910f0  .Pickup::OnTriggerStay() -> void
+1802910f0: mov      [rsp+0x8], rbx
+1802910f5: push     rdi
+1802910f6: sub      rsp, 0x60
+1802910fa: cmp      [rip+0x1ff8cf3], 0                       mem@0x182289df4 val=0x0
+180291101: mov      rdi, rdx
+180291104: mov      rbx, rcx
+180291107: jne      0x180291128                              -> .Pickup::OnTriggerStay() -> void +0x38
+180291109: lea      rcx, [rip+0x1eb1768]                     mem@0x182142878 val=0x20008475
+180291110: call     0x1801baa40
+180291115: lea      rcx, [rip+0x1eaefcc]                     mem@0x1821400e8 val=0xa00031c7
+18029111c: call     0x1801baa40
+180291121: mov      [rip+0x1ff8ccc], 1                       mem@0x182289df4 val=0x0
+180291128: mov      rax, [rbx]
+18029112b: mov      rcx, rbx
+18029112e: mov      rdx, [rax+0x180]
+180291135: call     [rax+0x178]
+18029113b: test     al, al
+18029113d: je       0x180291272                              -> .Pickup::OnTriggerStay() -> void +0x182
+180291143: mov      rax, [rip+0x1eb172e]                     mem@0x182142878 val=0x20008475
+18029114a: cmp      [rax+0xe4], 0
+180291151: jne      0x180291162                              -> .Pickup::OnTriggerStay() -> void +0x72
+180291153: mov      rcx, rax
+180291156: call     0x1801bad10
+18029115b: mov      rax, [rip+0x1eb1716]                     mem@0x182142878 val=0x20008475
+180291162: mov      rax, [rax+0xb8]
+180291169: movss    xmm0, [rbx+0x64]
+18029116e: comiss   xmm0, [rax+0x4]
+180291172: ja       0x180291272                              -> .Pickup::OnTriggerStay() -> void +0x182
+180291178: movaps   [rsp+0x50], xmm6
+18029117d: movaps   [rsp+0x40], xmm7
+180291182: movaps   [rsp+0x30], xmm8
+180291188: test     rdi, rdi
+18029118b: je       0x18029127d                              -> .Pickup::OnTriggerStay() -> void +0x18d
+180291191: xor      edx, edx
+180291193: mov      rcx, rdi
+180291196: call     0x181757400                              -> UnityEngine.Component::get_gameObject() -> UnityEngine.GameObject
+18029119b: test     rax, rax
+18029119e: je       0x18029127d                              -> .Pickup::OnTriggerStay() -> void +0x18d
+1802911a4: mov      rdx, [rip+0x1eaef3d]                     mem@0x1821400e8 val=0xa00031c7
+1802911ab: xor      r8d, r8d
+1802911ae: mov      rcx, rax
+1802911b1: call     0x18175ac10                              -> UnityEngine.GameObject::CompareTag() -> bool
+1802911b6: test     al, al
+1802911b8: je       0x180291262                              -> .Pickup::OnTriggerStay() -> void +0x172
+1802911be: xor      edx, edx
+1802911c0: mov      rcx, rdi
+1802911c3: cmp      [rbx+0x68], dl
+1802911c6: je       0x18029124f                              -> .Pickup::OnTriggerStay() -> void +0x15f
+1802911cc: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+1802911d1: test     rax, rax
+1802911d4: je       0x18029127d                              -> .Pickup::OnTriggerStay() -> void +0x18d
+1802911da: xor      r8d, r8d
+1802911dd: lea      rcx, [rsp+0x20]
+1802911e2: mov      rdx, rax
+1802911e5: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+1802911ea: xor      edx, edx
+1802911ec: mov      rcx, rbx
+1802911ef: movss    xmm7, [rax]
+1802911f3: movss    xmm6, [rax+0x4]
+1802911f8: movss    xmm8, [rax+0x8]
+1802911fe: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180291203: test     rax, rax
+180291206: je       0x18029127d                              -> .Pickup::OnTriggerStay() -> void +0x18d
+180291208: xor      r8d, r8d
+18029120b: lea      rcx, [rsp+0x20]
+180291210: mov      rdx, rax
+180291213: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180291218: subss    xmm7, [rax]
+18029121c: subss    xmm6, [rax+0x4]
+180291221: subss    xmm8, [rax+0x8]
+180291227: movss    xmm0, [rip+0x18219f9]                    mem@0x181ab2c28 val=0x41a0000041800000
+18029122f: mulss    xmm6, xmm6
+180291233: mulss    xmm7, xmm7
+180291237: mulss    xmm8, xmm8
+18029123c: addss    xmm6, xmm7
+180291240: addss    xmm6, xmm8
+180291245: comiss   xmm0, xmm6
+180291248: jb       0x180291262                              -> .Pickup::OnTriggerStay() -> void +0x172
+18029124a: xor      edx, edx
+18029124c: mov      rcx, rdi
+18029124f: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180291254: xor      r8d, r8d
+180291257: mov      rdx, rax
+18029125a: mov      rcx, rbx
+18029125d: call     0x1802913b0                              -> .Pickup::StartFollowingPlayer() -> void
+180291262: movaps   xmm7, [rsp+0x40]
+180291267: movaps   xmm6, [rsp+0x50]
+18029126c: movaps   xmm8, [rsp+0x30]
+180291272: mov      rbx, [rsp+0x70]
+180291277: add      rsp, 0x60
+18029127b: pop      rdi
+18029127c: ret
+18029127d: call     0x1801bac80
+180291282: int3
+
+====================================================================================================
+[38810] 0x1802913b0  .Pickup::StartFollowingPlayer() -> void
+1802913b0: mov      [rsp+0x8], rbx
+1802913b5: push     rdi
+1802913b6: sub      rsp, 0x30
+1802913ba: cmp      [rip+0x1ff8a34], 0                       mem@0x182289df5 val=0x0
+1802913c1: mov      rdi, rdx
+1802913c4: movaps   [rsp+0x20], xmm6
+1802913c9: mov      rbx, rcx
+1802913cc: jne      0x1802913ed                              -> .Pickup::StartFollowingPlayer() -> void +0x3d
+1802913ce: lea      rcx, [rip+0x1edf373]                     mem@0x182170748 val=0xc00275f3
+1802913d5: call     0x1801baa40
+1802913da: lea      rcx, [rip+0x1eb12d7]                     mem@0x1821426b8 val=0x20008467
+1802913e1: call     0x1801baa40
+1802913e6: mov      [rip+0x1ff8a08], 1                       mem@0x182289df5 val=0x0
+1802913ed: lea      rcx, [rbx+0x38]
+1802913f1: mov      [rbx+0x38], rdi
+1802913f5: mov      rdx, rdi
+1802913f8: call     0x1801b9ea0
+1802913fd: cmp      [rbx+0x28], 0
+180291401: movss    xmm6, [rip+0x18217c7]                    mem@0x181ab2bd0 val=0x3fb333333f800000
+180291409: mov      [rbx+0x30], 1
+18029140d: jne      0x1802914b6                              -> .Pickup::StartFollowingPlayer() -> void +0x106
+180291413: mov      rax, [rip+0x1eb129e]                     mem@0x1821426b8 val=0x20008467
+18029141a: mov      rcx, [rax+0xb8]
+180291421: mov      rax, [rcx+0x8]
+180291425: test     rax, rax
+180291428: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+18029142e: mov      rax, [rax+0x78]
+180291432: test     rax, rax
+180291435: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+18029143b: mov      rcx, [rax+0x20]
+18029143f: test     rcx, rcx
+180291442: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+180291448: mov      rcx, [rcx+0x10]
+18029144c: test     rcx, rcx
+18029144f: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+180291455: mov      r8, [rip+0x1edf2ec]                      mem@0x182170748 val=0xc00275f3
+18029145c: mov      edx, 0x1f
+180291461: call     0x180700ea0                              -> .UnitySafeFindHandle::get_IsInvalid() -> bool +0x5bbf0
+180291466: test     al, al
+180291468: je       0x1802914b6                              -> .Pickup::StartFollowingPlayer() -> void +0x106
+18029146a: mov      rax, [rip+0x1eb1247]                     mem@0x1821426b8 val=0x20008467
+180291471: mov      rcx, [rax+0xb8]
+180291478: mov      rax, [rcx+0x8]
+18029147c: test     rax, rax
+18029147f: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+180291481: mov      rax, [rax+0x78]
+180291485: test     rax, rax
+180291488: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+18029148a: mov      rcx, [rax+0x20]
+18029148e: test     rcx, rcx
+180291491: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+180291493: xor      r8d, r8d
+180291496: mov      edx, 0x1f
+18029149b: call     0x180367c10                              -> Assets.Scripts.Inventory__Items__Pickups.Items.ItemInventory::GetAmount() -> int
+1802914a0: movd     xmm0, eax
+1802914a4: cvtdq2ps xmm0, xmm0
+1802914a7: mulss    xmm0, [rip+0x1821749]                    mem@0x181ab2bf8 val=0x4060000040400000
+1802914af: addss    xmm0, xmm6
+1802914b3: movaps   xmm6, xmm0
+1802914b6: mulss    xmm6, [rip+0x18217ba]                    mem@0x181ab2c78 val=0xc1a00000
+1802914be: mov      rcx, [rbx+0x48]
+1802914c2: movss    [rbx+0x40], xmm6
+1802914c7: test     rcx, rcx
+1802914ca: je       0x1802914e5                              -> .Pickup::StartFollowingPlayer() -> void +0x135
+1802914cc: xor      r8d, r8d
+1802914cf: xor      edx, edx
+1802914d1: mov      rbx, [rsp+0x40]
+1802914d6: movaps   xmm6, [rsp+0x20]
+1802914db: add      rsp, 0x30
+1802914df: pop      rdi
+1802914e0: jmp      0x1817bd1e0                              -> UnityEngine.Collider::set_enabled() -> void
+1802914e5: call     0x1801bac80
+1802914ea: int3
+
+====================================================================================================
+[38814] 0x180290d50  .Pickup::CanPickup() -> bool
+180290d50: push     rbx
+180290d52: sub      rsp, 0x20
+180290d56: cmp      [rip+0x1ff909b], 0                       mem@0x182289df8 val=0x0
+180290d5d: mov      rbx, rcx
+180290d60: jne      0x180290d75                              -> .Pickup::CanPickup() -> bool +0x25
+180290d62: lea      rcx, [rip+0x1ee504f]                     mem@0x182175db8 val=0x20007021
+180290d69: call     0x1801baa40
+180290d6e: mov      [rip+0x1ff9083], 1                       mem@0x182289df8 val=0x0
+180290d75: cmp      [rbx+0x30], 0
+180290d79: jne      0x180290dbf                              -> .Pickup::CanPickup() -> bool +0x6f
+180290d7b: cmp      [rbx+0x28], 2
+180290d7f: jne      0x180290db7                              -> .Pickup::CanPickup() -> bool +0x67
+180290d81: mov      rax, [rip+0x1ee5030]                     mem@0x182175db8 val=0x20007021
+180290d88: mov      rcx, [rax+0xb8]
+180290d8f: mov      rcx, [rcx]
+180290d92: test     rcx, rcx
+180290d95: je       0x180290dc7                              -> .Pickup::CanPickup() -> bool +0x77
+180290d97: xor      edx, edx
+180290d99: call     0x1802a0810                              -> .GameManager::GetPlayerInventory() -> PlayerInventory
+180290d9e: test     rax, rax
+180290da1: je       0x180290dc7                              -> .Pickup::CanPickup() -> bool +0x77
+180290da3: mov      rcx, [rax+0x40]
+180290da7: test     rcx, rcx
+180290daa: je       0x180290dc7                              -> .Pickup::CanPickup() -> bool +0x77
+180290dac: xor      edx, edx
+180290dae: call     0x180346a00                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CanHeal() -> bool
+180290db3: test     al, al
+180290db5: je       0x180290dbf                              -> .Pickup::CanPickup() -> bool +0x6f
+180290db7: mov      al, 1
+180290db9: add      rsp, 0x20
+180290dbd: pop      rbx
+180290dbe: ret
+180290dbf: xor      al, al
+180290dc1: add      rsp, 0x20
+180290dc5: pop      rbx
+180290dc6: ret
+180290dc7: call     0x1801bac80
+180290dcc: int3
+
+====================================================================================================
+[38813] 0x180290dd0  .Pickup::FixedUpdate() -> void
+180290dd0: push     rbx
+180290dd2: sub      rsp, 0x70
+180290dd6: cmp      [rcx+0x30], 0
+180290dda: mov      rbx, rcx
+180290ddd: je       0x18029100d                              -> .Pickup::FixedUpdate() -> void +0x23d
+180290de3: movaps   [rsp+0x50], xmm7
+180290de8: movss    xmm0, [rcx+0x40]
+180290ded: comiss   xmm0, [rip+0x1821e44]                    mem@0x181ab2c38 val=0x42652ee142480000
+180290df4: jbe      0x180290e00                              -> .Pickup::FixedUpdate() -> void +0x30
+180290df6: movss    xmm7, [rip+0x1821dd2]                    mem@0x181ab2bd0 val=0x3fb333333f800000
+180290dfe: jmp      0x180290e08                              -> .Pickup::FixedUpdate() -> void +0x38
+180290e00: movss    xmm7, [rip+0x1821da4]                    mem@0x181ab2bac val=0x3e99999a3e800000
+180290e08: mov      rdx, [rcx+0x38]
+180290e0c: movaps   [rsp+0x60], xmm6
+180290e11: movaps   [rsp+0x40], xmm8
+180290e17: movaps   [rsp+0x30], xmm9
+180290e1d: test     rdx, rdx
+180290e20: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290e26: xor      r8d, r8d
+180290e29: lea      rcx, [rsp+0x20]
+180290e2e: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180290e33: xor      edx, edx
+180290e35: mov      rcx, rbx
+180290e38: movss    xmm6, [rax]
+180290e3c: movss    xmm8, [rax+0x4]
+180290e42: movss    xmm9, [rax+0x8]
+180290e48: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180290e4d: test     rax, rax
+180290e50: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290e56: xor      r8d, r8d
+180290e59: lea      rcx, [rsp+0x20]
+180290e5e: mov      rdx, rax
+180290e61: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180290e66: subss    xmm6, [rax]
+180290e6a: subss    xmm8, [rax+0x4]
+180290e70: subss    xmm9, [rax+0x8]
+180290e76: mulss    xmm6, xmm6
+180290e7a: mulss    xmm8, xmm8
+180290e7f: mulss    xmm9, xmm9
+180290e84: addss    xmm6, xmm8
+180290e89: addss    xmm6, xmm9
+180290e8e: comiss   xmm7, xmm6
+180290e91: jbe      0x180290ff7                              -> .Pickup::FixedUpdate() -> void +0x227
+180290e97: cmp      [rip+0x1ff8f58], 0                       mem@0x182289df6 val=0x0
+180290e9e: jne      0x180290ed7                              -> .Pickup::FixedUpdate() -> void +0x107
+180290ea0: lea      rcx, [rip+0x1eccb29]                     mem@0x18215d9d0 val=0x20005713
+180290ea7: call     0x1801baa40
+180290eac: lea      rcx, [rip+0x1ee4f05]                     mem@0x182175db8 val=0x20007021
+180290eb3: call     0x1801baa40
+180290eb8: lea      rcx, [rip+0x1eb6789]                     mem@0x182147648 val=0x200088e7
+180290ebf: call     0x1801baa40
+180290ec4: lea      rcx, [rip+0x1eb670d]                     mem@0x1821475d8 val=0x200088e1
+180290ecb: call     0x1801baa40
+180290ed0: mov      [rip+0x1ff8f1f], 1                       mem@0x182289df6 val=0x0
+180290ed7: movsxd   rax, [rbx+0x28]
+180290edb: cmp      eax, 9
+180290ede: ja       0x180290f99                              -> .Pickup::FixedUpdate() -> void +0x1c9
+180290ee4: lea      rdx, [rip-0x290eeb]                      mem@0x180000000
+180290eeb: mov      ecx, [rdxrax*4+0x29101c]
+180290ef2: add      rcx, rdx
+180290ef5: jmp      rcx
+180290ef7: mov      rax, [rip+0x1eccad2]                     mem@0x18215d9d0 val=0x20005713
+180290efe: mov      rcx, [rax+0xb8]
+180290f05: mov      rax, [rcx]
+180290f08: test     rax, rax
+180290f0b: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290f11: mov      rcx, [rax+0x20]
+180290f15: test     rcx, rcx
+180290f18: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290f1e: xor      edx, edx
+180290f20: call     0x181717e70                              -> UnityEngine.AudioSource::Play() -> void
+180290f25: mov      rax, [rip+0x1ee4e8c]                     mem@0x182175db8 val=0x20007021
+180290f2c: mov      rcx, [rax+0xb8]
+180290f33: mov      rcx, [rcx]
+180290f36: test     rcx, rcx
+180290f39: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290f3f: xor      edx, edx
+180290f41: call     0x1802a0810                              -> .GameManager::GetPlayerInventory() -> PlayerInventory
+180290f46: test     rax, rax
+180290f49: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290f4f: mov      edx, [rbx+0x2c]
+180290f52: xor      r8d, r8d
+180290f55: mov      rcx, rax
+180290f58: call     0x1802a5480                              -> .PlayerInventory::AddXp() -> void
+180290f5d: jmp      0x180290f99                              -> .Pickup::FixedUpdate() -> void +0x1c9
+180290f5f: mov      rax, [rip+0x1eb66e2]                     mem@0x182147648 val=0x200088e7
+180290f66: cmp      [rax+0xe4], 0
+180290f6d: jne      0x180290f7e                              -> .Pickup::FixedUpdate() -> void +0x1ae
+180290f6f: mov      rcx, rax
+180290f72: call     0x1801bad10
+180290f77: mov      rax, [rip+0x1eb66ca]                     mem@0x182147648 val=0x200088e7
+180290f7e: mov      rax, [rax+0xb8]
+180290f85: mov      rcx, [rax+0x8]
+180290f89: test     rcx, rcx
+180290f8c: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290f92: xor      edx, edx
+180290f94: call     0x1802a40b0                              -> .PickupManager::PickupAllXp() -> void
+180290f99: mov      rax, [rip+0x1eb6638]                     mem@0x1821475d8 val=0x200088e1
+180290fa0: mov      rcx, [rax+0xb8]
+180290fa7: mov      rax, [rcx]
+180290faa: test     rax, rax
+180290fad: je       0x180290fbd                              -> .Pickup::FixedUpdate() -> void +0x1ed
+180290faf: mov      r8, [rax+0x28]
+180290fb3: mov      rdx, rbx
+180290fb6: mov      rcx, [rax+0x40]
+180290fba: call     [rax+0x18]
+180290fbd: mov      rax, [rip+0x1eb6684]                     mem@0x182147648 val=0x200088e7
+180290fc4: cmp      [rax+0xe4], 0
+180290fcb: jne      0x180290fdc                              -> .Pickup::FixedUpdate() -> void +0x20c
+180290fcd: mov      rcx, rax
+180290fd0: call     0x1801bad10
+180290fd5: mov      rax, [rip+0x1eb666c]                     mem@0x182147648 val=0x200088e7
+180290fdc: mov      rax, [rax+0xb8]
+180290fe3: mov      rcx, [rax+0x8]
+180290fe7: test     rcx, rcx
+180290fea: je       0x180291013                              -> .Pickup::FixedUpdate() -> void +0x243
+180290fec: xor      r8d, r8d
+180290fef: mov      rdx, rbx
+180290ff2: call     0x1802a42a0                              -> .PickupManager::PickupTriggered() -> void
+180290ff7: movaps   xmm8, [rsp+0x40]
+180290ffd: movaps   xmm6, [rsp+0x60]
+180291002: movaps   xmm9, [rsp+0x30]
+180291008: movaps   xmm7, [rsp+0x50]
+18029100d: add      rsp, 0x70
+180291011: pop      rbx
+180291012: ret
+180291013: call     0x1801bac80
+180291018: int3
+180291019: nop      [rax]
+18029101c: test     [rsi], 0xf990029
+180291022: sub      [rax], eax
+180291024: cdq
+180291025: movaps   [rax], xmm0
+180291028: cdq
+180291029: movaps   [rax], xmm0
+18029102c: cdq
+18029102d: movaps   [rax], xmm0
+180291030: cdq
+180291031: movaps   [rax], xmm0
+180291034: cdq
+
+====================================================================================================
+[38812] 0x1802914f0  .Pickup::Update() -> void
+1802914f0: mov      [rsp+0x10], rbx
+1802914f5: push     rbp
+1802914f6: lea      rbp, [rsp-0x57]
+1802914fb: sub      rsp, 0xe0
+180291502: cmp      [rip+0x1ff88ee], 0                       mem@0x182289df7 val=0x0
+180291509: mov      rbx, rcx
+18029150c: movaps   [rsp+0xa0], xmm9
+180291515: jne      0x18029152a                              -> .Pickup::Update() -> void +0x3a
+180291517: lea      rcx, [rip+0x1eb135a]                     mem@0x182142878 val=0x20008475
+18029151e: call     0x1801baa40
+180291523: mov      [rip+0x1ff88cd], 1                       mem@0x182289df7 val=0x0
+18029152a: cmp      [rbx+0x7c], 0
+18029152e: xorps    xmm9, xmm9
+180291532: mov      [rsp+0xf0], rdi
+18029153a: movaps   [rsp+0xd0], xmm6
+180291542: movaps   [rsp+0xc0], xmm7
+18029154a: movaps   [rsp+0xb0], xmm8
+180291553: movaps   [rsp+0x90], xmm10
+18029155c: movaps   [rsp+0x80], xmm11
+180291565: movaps   [rsp+0x70], xmm12
+18029156b: je       0x1802915ff                              -> .Pickup::Update() -> void +0x10f
+180291571: xor      edx, edx
+180291573: mov      rcx, rbx
+180291576: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+18029157b: xor      edx, edx
+18029157d: mov      rcx, rbx
+180291580: mov      rdi, rax
+180291583: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180291588: test     rax, rax
+18029158b: je       0x180291976                              -> .Pickup::Update() -> void +0x486
+180291591: xor      r8d, r8d
+180291594: lea      rcx, [rbp-0x69]
+180291598: mov      rdx, rax
+18029159b: call     0x18176e7c0                              -> UnityEngine.Transform::get_eulerAngles() -> UnityEngine.Vector3
+1802915a0: xor      ecx, ecx
+1802915a2: movss    xmm6, [rax+0x4]
+1802915a7: call     0x18176af00                              -> UnityEngine.Time::get_deltaTime() -> float
+1802915ac: mulss    xmm0, [rbx+0x78]
+1802915b1: lea      rdx, [rbp-0x69]
+1802915b5: xor      r8d, r8d
+1802915b8: mov      [rbp-0x69], 0
+1802915bf: lea      rcx, [rbp-0x59]
+1802915c3: mov      [rbp-0x61], 0
+1802915ca: addss    xmm0, xmm6
+1802915ce: mulss    xmm0, [rip+0x18215be]                    mem@0x181ab2b94 val=0x3d75c28f3c8efa35
+1802915d6: movss    [rbp-0x65], xmm0
+1802915db: call     0x181747c60                              -> UnityEngine.Quaternion::Internal_FromEulerRad() -> UnityEngine.Quaternion
+1802915e0: test     rdi, rdi
+1802915e3: je       0x180291976                              -> .Pickup::Update() -> void +0x486
+1802915e9: movups   xmm0, [rax]
+1802915ec: xor      r8d, r8d
+1802915ef: lea      rdx, [rbp-0x59]
+1802915f3: mov      rcx, rdi
+1802915f6: movaps   [rbp-0x59], xmm0
+1802915fa: call     0x18176fc20                              -> UnityEngine.Transform::set_rotation() -> void
+1802915ff: cmp      [rbx+0x7d], 0
+180291603: je       0x180291743                              -> .Pickup::Update() -> void +0x253
+180291609: movaps   [rsp+0x60], xmm13
+18029160f: xor      edx, edx
+180291611: movaps   [rsp+0x50], xmm14
+180291617: mov      rcx, rbx
+18029161a: movaps   [rsp+0x40], xmm15
+180291620: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180291625: cmp      [rip+0x1ff87d1], 0                       mem@0x182289dfd val=0xbb00001050000000
+18029162c: mov      rdi, rax
+18029162f: movss    xmm13, [rbx+0x58]
+180291635: movss    xmm14, [rbx+0x5c]
+18029163b: movss    xmm15, [rbx+0x60]
+180291641: jne      0x180291656                              -> .Pickup::Update() -> void +0x166
+180291643: lea      rcx, [rip+0x1ed3f2e]                     mem@0x182165578 val=0x2000a4f9
+18029164a: call     0x1801baa40
+18029164f: mov      [rip+0x1ff87a7], 1                       mem@0x182289dfd val=0xbb00001050000000
+180291656: mov      rcx, [rip+0x1ed3f1b]                     mem@0x182165578 val=0x2000a4f9
+18029165d: mov      rdx, [rcx+0xb8]
+180291664: movsd    xmm8, [rdx+0x18]
+18029166a: movsd    [rbp-0x69], xmm8
+180291670: movss    xmm10, [rbp-0x65]
+180291676: xor      ecx, ecx
+180291678: movss    xmm11, [rdx+0x20]
+18029167e: call     0x18176b0a0                              -> UnityEngine.Time::get_time() -> float
+180291683: movss    xmm7, [rbx+0x6c]
+180291688: movaps   xmm6, xmm0
+18029168b: addss    xmm6, [rbx+0x74]
+180291690: movaps   xmm12, xmm7
+180291694: addss    xmm12, xmm7
+180291699: mulss    xmm6, [rbx+0x70]
+18029169e: movaps   xmm0, xmm6
+1802916a1: divss    xmm0, xmm12
+1802916a6: call     0x18024e850
+1802916ab: mulss    xmm0, xmm12
+1802916b0: subss    xmm6, xmm0
+1802916b4: comiss   xmm9, xmm6
+1802916b8: ja       0x1802916c6                              -> .Pickup::Update() -> void +0x1d6
+1802916ba: comiss   xmm6, xmm12
+1802916be: jbe      0x1802916c9                              -> .Pickup::Update() -> void +0x1d9
+1802916c0: movaps   xmm6, xmm12
+1802916c4: jmp      0x1802916c9                              -> .Pickup::Update() -> void +0x1d9
+1802916c6: xorps    xmm6, xmm6
+1802916c9: movss    xmm0, [rbx+0x6c]
+1802916ce: subss    xmm6, xmm7
+1802916d2: mulss    xmm0, [rip+0x18214de]                    mem@0x181ab2bb8 val=0x3f0ccccd3f000000
+1802916da: andps    xmm6, [rip+0x18215bf]                    mem@0x181ab2ca0 val=0x7fffffff7fffffff
+1802916e1: subss    xmm7, xmm6
+1802916e5: subss    xmm7, xmm0
+1802916e9: mulss    xmm8, xmm7
+1802916ee: mulss    xmm10, xmm7
+1802916f3: mulss    xmm11, xmm7
+1802916f8: addss    xmm8, xmm13
+1802916fd: movaps   xmm13, [rsp+0x60]
+180291703: addss    xmm10, xmm14
+180291708: movaps   xmm14, [rsp+0x50]
+18029170e: addss    xmm11, xmm15
+180291713: movaps   xmm15, [rsp+0x40]
+180291719: test     rdi, rdi
+18029171c: je       0x180291976                              -> .Pickup::Update() -> void +0x486
+180291722: xor      r8d, r8d
+180291725: movss    [rbp-0x69], xmm8
+18029172b: lea      rdx, [rbp-0x69]
+18029172f: movss    [rbp-0x65], xmm10
+180291735: mov      rcx, rdi
+180291738: movss    [rbp-0x61], xmm11
+18029173e: call     0x18176fb40                              -> UnityEngine.Transform::set_position() -> void
+180291743: cmp      [rbx+0x30], 0
+180291747: je       0x180291927                              -> .Pickup::Update() -> void +0x437
+18029174d: xor      edx, edx
+18029174f: mov      rcx, rbx
+180291752: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180291757: mov      rdi, rax
+18029175a: test     rax, rax
+18029175d: je       0x180291976                              -> .Pickup::Update() -> void +0x486
+180291763: xor      r8d, r8d
+180291766: lea      rcx, [rbp-0x69]
+18029176a: mov      rdx, rax
+18029176d: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180291772: mov      rdx, [rbx+0x38]
+180291776: test     rdx, rdx
+180291779: je       0x180291976                              -> .Pickup::Update() -> void +0x486
+18029177f: movss    xmm10, [rax]
+180291784: lea      rcx, [rbp-0x69]
+180291788: movss    xmm11, [rax+0x4]
+
+====================================================================================================
+[38852] 0x1802b2dd0  .StatusEffectPickup::Update() -> void
+1802b2dd0: push     rbx
+1802b2dd2: sub      rsp, 0x60
+1802b2dd6: cmp      [rip+0x1fd7045], 0                       mem@0x182289e22 val=0x11e6000011b0020c
+1802b2ddd: mov      rbx, rcx
+1802b2de0: movaps   [rsp+0x50], xmm6
+1802b2de5: jne      0x1802b2e12                              -> .StatusEffectPickup::Update() -> void +0x42
+1802b2de7: lea      rcx, [rip+0x1ec2fca]                     mem@0x182175db8 val=0x20007021
+1802b2dee: call     0x1801baa40
+1802b2df3: lea      rcx, [rip+0x1e8fa7e]                     mem@0x182142878 val=0x20008475
+1802b2dfa: call     0x1801baa40
+1802b2dff: lea      rcx, [rip+0x1e91ad2]                     mem@0x1821448d8 val=0x20008661
+1802b2e06: call     0x1801baa40
+1802b2e0b: mov      [rip+0x1fd7010], 1                       mem@0x182289e22 val=0x11e6000011b0020c
+1802b2e12: mov      rax, [rip+0x1e8fa5f]                     mem@0x182142878 val=0x20008475
+1802b2e19: movss    xmm6, [rbx+0x3c]
+1802b2e1e: cmp      [rax+0xe4], 0
+1802b2e25: jne      0x1802b2e36                              -> .StatusEffectPickup::Update() -> void +0x66
+1802b2e27: mov      rcx, rax
+1802b2e2a: call     0x1801bad10
+1802b2e2f: mov      rax, [rip+0x1e8fa42]                     mem@0x182142878 val=0x20008475
+1802b2e36: mov      rax, [rax+0xb8]
+1802b2e3d: xorps    xmm0, xmm0
+1802b2e40: subss    xmm6, [rax+0x8]
+1802b2e45: comiss   xmm0, xmm6
+1802b2e48: movss    [rbx+0x3c], xmm6
+1802b2e4d: jae      0x1802b2ffb                              -> .StatusEffectPickup::Update() -> void +0x22b
+1802b2e53: mov      [rsp+0x78], rdi
+1802b2e58: movaps   [rsp+0x40], xmm7
+1802b2e5d: mov      rax, [rip+0x1ec2f54]                     mem@0x182175db8 val=0x20007021
+1802b2e64: mov      rcx, [rax+0xb8]
+1802b2e6b: mov      rcx, [rcx]
+1802b2e6e: test     rcx, rcx
+1802b2e71: je       0x1802b304d                              -> .StatusEffectPickup::Update() -> void +0x27d
+1802b2e77: xor      edx, edx
+1802b2e79: call     0x1802a0930                              -> .GameManager::GetPlayer() -> Assets.Scripts.Actors.Player.MyPlayer
+1802b2e7e: mov      rcx, [rip+0x1e91a53]                     mem@0x1821448d8 val=0x20008661
+1802b2e85: mov      rdi, rax
+1802b2e88: cmp      [rcx+0xe4], 0
+1802b2e8f: jne      0x1802b2e96                              -> .StatusEffectPickup::Update() -> void +0xc6
+1802b2e91: call     0x1801bad10
+1802b2e96: xor      r8d, r8d
+1802b2e99: xor      edx, edx
+1802b2e9b: mov      rcx, rdi
+1802b2e9e: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+1802b2ea3: test     al, al
+1802b2ea5: jne      0x1802b2fe6                              -> .StatusEffectPickup::Update() -> void +0x216
+1802b2eab: cmp      [rbx+0x38], al
+1802b2eae: je       0x1802b2fe6                              -> .StatusEffectPickup::Update() -> void +0x216
+1802b2eb4: mov      rax, [rip+0x1ec2efd]                     mem@0x182175db8 val=0x20007021
+1802b2ebb: mov      rcx, [rax+0xb8]
+1802b2ec2: mov      rcx, [rcx]
+1802b2ec5: test     rcx, rcx
+1802b2ec8: je       0x1802b304d                              -> .StatusEffectPickup::Update() -> void +0x27d
+1802b2ece: xor      edx, edx
+1802b2ed0: call     0x1802a08a0                              -> .GameManager::GetPlayerMovement() -> PlayerMovement
+1802b2ed5: test     rax, rax
+1802b2ed8: je       0x1802b304d                              -> .StatusEffectPickup::Update() -> void +0x27d
+1802b2ede: xor      r8d, r8d
+1802b2ee1: mov      [rsp+0x70], rsi
+1802b2ee6: mov      rdx, rax
+1802b2ee9: lea      rcx, [rsp+0x30]
+1802b2eee: call     0x1802f48c0                              -> .PlayerMovement::GetVelocity() -> UnityEngine.Vector3
+1802b2ef3: xor      r8d, r8d
+1802b2ef6: lea      rdx, [rsp+0x20]
+1802b2efb: lea      rcx, [rsp+0x30]
+1802b2f00: movsd    xmm0, [rax]
+1802b2f04: mov      eax, [rax+0x8]
+1802b2f07: movsd    [rsp+0x20], xmm0
+1802b2f0d: mov      [rsp+0x28], eax
+1802b2f11: call     0x1802ff000                              -> .VectorExtensions::XZVector() -> UnityEngine.Vector3
+1802b2f16: cmp      [rip+0x1fd6ee1], 0                       mem@0x182289dfe val=0x10bb000010500000
+1802b2f1d: movsd    xmm7, [rax]
+1802b2f21: mov      edi, [rax+0x8]
+1802b2f24: movaps   xmm6, xmm7
+1802b2f27: movsd    [rsp+0x20], xmm6
+1802b2f2d: jne      0x1802b2f42                              -> .StatusEffectPickup::Update() -> void +0x172
+1802b2f2f: lea      rcx, [rip+0x1eb2642]                     mem@0x182165578 val=0x2000a4f9
+1802b2f36: call     0x1801baa40
+1802b2f3b: mov      [rip+0x1fd6ebc], 1                       mem@0x182289dfe val=0x10bb000010500000
+1802b2f42: mov      rax, [rip+0x1eb262f]                     mem@0x182165578 val=0x2000a4f9
+1802b2f49: mov      rcx, [rax+0xb8]
+1802b2f50: movsd    xmm1, [rcx]
+1802b2f54: movsd    [rsp+0x30], xmm1
+1802b2f5a: movss    xmm3, [rsp+0x24]
+1802b2f60: subss    xmm6, xmm1
+1802b2f64: subss    xmm3, [rsp+0x34]
+1802b2f6a: movd     xmm2, edi
+1802b2f6e: subss    xmm2, [rcx+0x8]
+1802b2f73: movss    xmm0, [rip+0x17ffc09]                    mem@0x181ab2b84 val=0x3727c5ac2edbe6fe
+1802b2f7b: xor      eax, eax
+1802b2f7d: mov      rsi, [rsp+0x70]
+1802b2f82: mulss    xmm3, xmm3
+1802b2f86: mulss    xmm6, xmm6
+1802b2f8a: mulss    xmm2, xmm2
+1802b2f8e: addss    xmm3, xmm6
+1802b2f92: addss    xmm3, xmm2
+1802b2f96: comiss   xmm0, xmm3
+1802b2f99: seta     al
+1802b2f9c: test     eax, eax
+1802b2f9e: jne      0x1802b2fe6                              -> .StatusEffectPickup::Update() -> void +0x216
+1802b2fa0: xor      edx, edx
+1802b2fa2: mov      rcx, rbx
+1802b2fa5: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+1802b2faa: xor      r8d, r8d
+1802b2fad: movsd    [rsp+0x20], xmm7
+1802b2fb3: lea      rdx, [rsp+0x20]
+1802b2fb8: mov      [rsp+0x28], edi
+1802b2fbc: lea      rcx, [rsp+0x30]
+1802b2fc1: mov      rbx, rax
+1802b2fc4: call     0x181748090                              -> UnityEngine.Quaternion::LookRotation() -> UnityEngine.Quaternion
+1802b2fc9: test     rbx, rbx
+1802b2fcc: je       0x1802b304d                              -> .StatusEffectPickup::Update() -> void +0x27d
+1802b2fce: movups   xmm0, [rax]
+1802b2fd1: xor      r8d, r8d
+1802b2fd4: lea      rdx, [rsp+0x30]
+1802b2fd9: mov      rcx, rbx
+1802b2fdc: movaps   [rsp+0x30], xmm0
+1802b2fe1: call     0x18176fc20                              -> UnityEngine.Transform::set_rotation() -> void
+1802b2fe6: mov      rdi, [rsp+0x78]
+1802b2feb: movaps   xmm7, [rsp+0x40]
+1802b2ff0: movaps   xmm6, [rsp+0x50]
+1802b2ff5: add      rsp, 0x60
+1802b2ff9: pop      rbx
+1802b2ffa: ret
+1802b2ffb: cmp      [rip+0x1fd6e22], 0                       mem@0x182289e24 val=0x11e6000011b0
+1802b3002: jne      0x1802b3017                              -> .StatusEffectPickup::Update() -> void +0x247
+1802b3004: lea      rcx, [rip+0x1e918cd]                     mem@0x1821448d8 val=0x20008661
+1802b300b: call     0x1801baa40
+1802b3010: mov      [rip+0x1fd6e0d], 1                       mem@0x182289e24 val=0x11e6000011b0
+1802b3017: xor      edx, edx
+1802b3019: mov      rcx, rbx
+1802b301c: call     0x181757400                              -> UnityEngine.Component::get_gameObject() -> UnityEngine.GameObject
+1802b3021: mov      rcx, [rip+0x1e918b0]                     mem@0x1821448d8 val=0x20008661
+1802b3028: mov      rbx, rax
+1802b302b: cmp      [rcx+0xe4], 0
+1802b3032: jne      0x1802b3039                              -> .StatusEffectPickup::Update() -> void +0x269
+1802b3034: call     0x1801bad10
+1802b3039: xor      edx, edx
+1802b303b: mov      rcx, rbx
+1802b303e: movaps   xmm6, [rsp+0x50]
+

@@ -1,0 +1,501 @@
+﻿====================================================================================================
+[41008] 0x18032e430  Assets.Scripts.Tools.Potato::Init() -> void
+18032e430: mov      [rsp+0x10], rbx
+18032e435: push     rdi
+18032e436: sub      rsp, 0x20
+18032e43a: cmp      [rip+0x1f5bde6], 0                       mem@0x18228a227 val=0x2e7001fb070c00
+18032e441: jne      0x18032e50e                              -> Assets.Scripts.Tools.Potato::Init() -> void +0xde
+18032e447: lea      rcx, [rip+0x1e3268a]                     mem@0x182160ad8 val=0x2000d4ff
+18032e44e: call     0x1801baa40
+18032e453: lea      rcx, [rip+0x1e32dfe]                     mem@0x182161258 val=0x2000d511
+18032e45a: call     0x1801baa40
+18032e45f: lea      rcx, [rip+0x1e2bbca]                     mem@0x18215a030 val=0x20005367
+18032e466: call     0x1801baa40
+18032e46b: lea      rcx, [rip+0x1e428d6]                     mem@0x182170d48 val=0x20006a4d
+18032e472: call     0x1801baa40
+18032e477: lea      rcx, [rip+0x1e4793a]                     mem@0x182175db8 val=0x20007021
+18032e47e: call     0x1801baa40
+18032e483: lea      rcx, [rip+0x1e1422e]                     mem@0x1821426b8 val=0x20008467
+18032e48a: call     0x1801baa40
+18032e48f: lea      rcx, [rip+0x1e19a02]                     mem@0x182147e98 val=0x2000894d
+18032e496: call     0x1801baa40
+18032e49b: lea      rcx, [rip+0x1e47bc6]                     mem@0x182176068 val=0x60014081
+18032e4a2: call     0x1801baa40
+18032e4a7: lea      rcx, [rip+0x1e47c2a]                     mem@0x1821760d8 val=0x60014083
+18032e4ae: call     0x1801baa40
+18032e4b3: lea      rcx, [rip+0x1e47c8e]                     mem@0x182176148 val=0x60014085
+18032e4ba: call     0x1801baa40
+18032e4bf: lea      rcx, [rip+0x1e47cf2]                     mem@0x1821761b8 val=0x6001407f
+18032e4c6: call     0x1801baa40
+18032e4cb: lea      rcx, [rip+0x1e47d56]                     mem@0x182176228 val=0x60014079
+18032e4d2: call     0x1801baa40
+18032e4d7: lea      rcx, [rip+0x1e47dba]                     mem@0x182176298 val=0x6001407d
+18032e4de: call     0x1801baa40
+18032e4e3: lea      rcx, [rip+0x1e47e1e]                     mem@0x182176308 val=0x6001406b
+18032e4ea: call     0x1801baa40
+18032e4ef: lea      rcx, [rip+0x1e47e82]                     mem@0x182176378 val=0x60014067
+18032e4f6: call     0x1801baa40
+18032e4fb: lea      rcx, [rip+0x1e47ee6]                     mem@0x1821763e8 val=0x60014065
+18032e502: call     0x1801baa40
+18032e507: mov      [rip+0x1f5bd19], 1                       mem@0x18228a227 val=0x2e7001fb070c00
+18032e50e: mov      rax, [rip+0x1e478a3]                     mem@0x182175db8 val=0x20007021
+18032e515: mov      [rsp+0x30], rsi
+18032e51a: mov      rcx, [rax+0xb8]
+18032e521: mov      rdi, [rcx+0x10]
+18032e525: mov      rcx, [rip+0x1e2bb04]                     mem@0x18215a030 val=0x20005367
+18032e52c: call     0x1801bac30
+18032e531: mov      r8, [rip+0x1e47eb0]                      mem@0x1821763e8 val=0x60014065
+18032e538: xor      r9d, r9d
+18032e53b: xor      edx, edx
+18032e53d: mov      rcx, rax
+18032e540: mov      rbx, rax
+18032e543: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032e548: xor      r8d, r8d
+18032e54b: mov      rdx, rbx
+18032e54e: mov      rcx, rdi
+18032e551: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e556: xor      esi, esi
+18032e558: mov      r8, rax
+18032e55b: mov      edx, esi
+18032e55d: test     rax, rax
+18032e560: jne      0x18032e576                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x146
+18032e562: mov      rax, [rip+0x1e4784f]                     mem@0x182175db8 val=0x20007021
+18032e569: mov      rcx, [rax+0xb8]
+18032e570: mov      [rcx+0x10], rsi
+18032e574: jmp      0x18032e5b9                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x189
+18032e576: mov      rax, [rip+0x1e2bab3]                     mem@0x18215a030 val=0x20005367
+18032e57d: cmp      [r8], rax
+18032e580: cmove    rdx, r8
+18032e584: test     rdx, rdx
+18032e587: je       0x18032ebf7                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x7c7
+18032e58d: mov      rax, [rip+0x1e47824]                     mem@0x182175db8 val=0x20007021
+18032e594: mov      rcx, [rax+0xb8]
+18032e59b: mov      [rcx+0x10], rdx
+18032e59f: mov      rdx, rsi
+18032e5a2: mov      rax, [rip+0x1e2ba87]                     mem@0x18215a030 val=0x20005367
+18032e5a9: cmp      [r8], rax
+18032e5ac: cmove    rdx, r8
+18032e5b0: test     rdx, rdx
+18032e5b3: je       0x18032ecc0                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x890
+18032e5b9: mov      rax, [rip+0x1e477f8]                     mem@0x182175db8 val=0x20007021
+18032e5c0: mov      rcx, [rax+0xb8]
+18032e5c7: add      rcx, 0x10
+18032e5cb: call     0x1801b9ea0
+18032e5d0: mov      rax, [rip+0x1e140e1]                     mem@0x1821426b8 val=0x20008467
+18032e5d7: mov      rcx, [rax+0xb8]
+18032e5de: mov      rdi, [rcx+0x10]
+18032e5e2: mov      rcx, [rip+0x1e2ba47]                     mem@0x18215a030 val=0x20005367
+18032e5e9: call     0x1801bac30
+18032e5ee: mov      r8, [rip+0x1e47d13]                      mem@0x182176308 val=0x6001406b
+18032e5f5: xor      r9d, r9d
+18032e5f8: xor      edx, edx
+18032e5fa: mov      rcx, rax
+18032e5fd: mov      rbx, rax
+18032e600: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032e605: xor      r8d, r8d
+18032e608: mov      rdx, rbx
+18032e60b: mov      rcx, rdi
+18032e60e: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e613: mov      r8, rax
+18032e616: mov      rdx, rsi
+18032e619: test     rax, rax
+18032e61c: jne      0x18032e632                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x202
+18032e61e: mov      rax, [rip+0x1e14093]                     mem@0x1821426b8 val=0x20008467
+18032e625: mov      rcx, [rax+0xb8]
+18032e62c: mov      [rcx+0x10], rsi
+18032e630: jmp      0x18032e675                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x245
+18032e632: mov      rax, [rip+0x1e2b9f7]                     mem@0x18215a030 val=0x20005367
+18032e639: cmp      [r8], rax
+18032e63c: cmove    rdx, r8
+18032e640: test     rdx, rdx
+18032e643: je       0x18032ecb4                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x884
+18032e649: mov      rax, [rip+0x1e14068]                     mem@0x1821426b8 val=0x20008467
+18032e650: mov      rcx, [rax+0xb8]
+18032e657: mov      [rcx+0x10], rdx
+18032e65b: mov      rdx, rsi
+18032e65e: mov      rax, [rip+0x1e2b9cb]                     mem@0x18215a030 val=0x20005367
+18032e665: cmp      [r8], rax
+18032e668: cmove    rdx, r8
+18032e66c: test     rdx, rdx
+18032e66f: je       0x18032eca8                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x878
+18032e675: mov      rax, [rip+0x1e1403c]                     mem@0x1821426b8 val=0x20008467
+18032e67c: mov      rcx, [rax+0xb8]
+18032e683: add      rcx, 0x10
+18032e687: call     0x1801b9ea0
+18032e68c: mov      rax, [rip+0x1e426b5]                     mem@0x182170d48 val=0x20006a4d
+18032e693: cmp      [rax+0xe4], 0
+18032e69a: jne      0x18032e6ab                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x27b
+18032e69c: mov      rcx, rax
+18032e69f: call     0x1801bad10
+18032e6a4: mov      rax, [rip+0x1e4269d]                     mem@0x182170d48 val=0x20006a4d
+18032e6ab: mov      rax, [rax+0xb8]
+18032e6b2: mov      rcx, [rip+0x1e3241f]                     mem@0x182160ad8 val=0x2000d4ff
+18032e6b9: mov      rdi, [rax+0x30]
+18032e6bd: call     0x1801bac30
+18032e6c2: mov      r8, [rip+0x1e47b5f]                      mem@0x182176228 val=0x60014079
+18032e6c9: xor      r9d, r9d
+18032e6cc: xor      edx, edx
+18032e6ce: mov      rcx, rax
+18032e6d1: mov      rbx, rax
+18032e6d4: call     0x180714a70                              -> System.AssemblyLoadEventHandler::.ctor() -> void | System.EventHandler::.ctor() -> void
+18032e6d9: xor      r8d, r8d
+18032e6dc: mov      rdx, rbx
+18032e6df: mov      rcx, rdi
+18032e6e2: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e6e7: mov      rbx, rax
+18032e6ea: test     rax, rax
+18032e6ed: jne      0x18032e706                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x2d6
+18032e6ef: mov      rax, [rip+0x1e42652]                     mem@0x182170d48 val=0x20006a4d
+18032e6f6: mov      rdx, rsi
+18032e6f9: mov      rcx, [rax+0xb8]
+18032e700: mov      [rcx+0x30], rsi
+18032e704: jmp      0x18032e751                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x321
+18032e706: mov      rdi, [rip+0x1e323cb]                     mem@0x182160ad8 val=0x2000d4ff
+18032e70d: mov      rcx, rbx
+18032e710: mov      rdx, rdi
+18032e713: call     0x1801b9ec0
+18032e718: test     rax, rax
+18032e71b: je       0x18032ec9c                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x86c
+18032e721: mov      rcx, [rip+0x1e42620]                     mem@0x182170d48 val=0x20006a4d
+18032e728: mov      rdx, [rcx+0xb8]
+18032e72f: mov      rcx, rbx
+18032e732: mov      [rdx+0x30], rax
+18032e736: mov      rdi, [rip+0x1e3239b]                     mem@0x182160ad8 val=0x2000d4ff
+18032e73d: mov      rdx, rdi
+18032e740: call     0x1801b9ec0
+18032e745: mov      rdx, rax
+18032e748: test     rax, rax
+18032e74b: je       0x18032ec90                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x860
+18032e751: mov      rax, [rip+0x1e425f0]                     mem@0x182170d48 val=0x20006a4d
+18032e758: mov      rcx, [rax+0xb8]
+18032e75f: add      rcx, 0x30
+18032e763: call     0x1801b9ea0
+18032e768: mov      rax, [rip+0x1e425d9]                     mem@0x182170d48 val=0x20006a4d
+18032e76f: mov      rcx, [rax+0xb8]
+18032e776: mov      rdi, [rcx+0x48]
+18032e77a: mov      rcx, [rip+0x1e2b8af]                     mem@0x18215a030 val=0x20005367
+18032e781: call     0x1801bac30
+18032e786: mov      r8, [rip+0x1e47b0b]                      mem@0x182176298 val=0x6001407d
+18032e78d: xor      r9d, r9d
+18032e790: xor      edx, edx
+18032e792: mov      rcx, rax
+18032e795: mov      rbx, rax
+18032e798: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032e79d: xor      r8d, r8d
+18032e7a0: mov      rdx, rbx
+18032e7a3: mov      rcx, rdi
+18032e7a6: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e7ab: mov      r8, rax
+18032e7ae: mov      rdx, rsi
+18032e7b1: test     rax, rax
+18032e7b4: jne      0x18032e7ca                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x39a
+18032e7b6: mov      rax, [rip+0x1e4258b]                     mem@0x182170d48 val=0x20006a4d
+18032e7bd: mov      rcx, [rax+0xb8]
+18032e7c4: mov      [rcx+0x48], rsi
+18032e7c8: jmp      0x18032e80d                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x3dd
+18032e7ca: mov      rax, [rip+0x1e2b85f]                     mem@0x18215a030 val=0x20005367
+18032e7d1: cmp      [r8], rax
+18032e7d4: cmove    rdx, r8
+18032e7d8: test     rdx, rdx
+18032e7db: je       0x18032ec84                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x854
+18032e7e1: mov      rax, [rip+0x1e42560]                     mem@0x182170d48 val=0x20006a4d
+18032e7e8: mov      rcx, [rax+0xb8]
+18032e7ef: mov      [rcx+0x48], rdx
+18032e7f3: mov      rdx, rsi
+18032e7f6: mov      rax, [rip+0x1e2b833]                     mem@0x18215a030 val=0x20005367
+18032e7fd: cmp      [r8], rax
+18032e800: cmove    rdx, r8
+18032e804: test     rdx, rdx
+18032e807: je       0x18032ec78                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x848
+18032e80d: mov      rax, [rip+0x1e42534]                     mem@0x182170d48 val=0x20006a4d
+18032e814: mov      rcx, [rax+0xb8]
+18032e81b: add      rcx, 0x48
+18032e81f: call     0x1801b9ea0
+18032e824: mov      rax, [rip+0x1e13e8d]                     mem@0x1821426b8 val=0x20008467
+18032e82b: mov      rcx, [rax+0xb8]
+18032e832: mov      rdi, [rcx+0x18]
+18032e836: mov      rcx, [rip+0x1e2b7f3]                     mem@0x18215a030 val=0x20005367
+18032e83d: call     0x1801bac30
+18032e842: mov      r8, [rip+0x1e4796f]                      mem@0x1821761b8 val=0x6001407f
+18032e849: xor      r9d, r9d
+18032e84c: xor      edx, edx
+18032e84e: mov      rcx, rax
+18032e851: mov      rbx, rax
+18032e854: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032e859: xor      r8d, r8d
+18032e85c: mov      rdx, rbx
+18032e85f: mov      rcx, rdi
+18032e862: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e867: mov      r8, rax
+18032e86a: mov      rdx, rsi
+18032e86d: test     rax, rax
+18032e870: jne      0x18032e886                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x456
+18032e872: mov      rax, [rip+0x1e13e3f]                     mem@0x1821426b8 val=0x20008467
+18032e879: mov      rcx, [rax+0xb8]
+18032e880: mov      [rcx+0x18], rsi
+18032e884: jmp      0x18032e8c9                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x499
+18032e886: mov      rax, [rip+0x1e2b7a3]                     mem@0x18215a030 val=0x20005367
+18032e88d: cmp      [r8], rax
+18032e890: cmove    rdx, r8
+18032e894: test     rdx, rdx
+18032e897: je       0x18032ec6c                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x83c
+18032e89d: mov      rax, [rip+0x1e13e14]                     mem@0x1821426b8 val=0x20008467
+18032e8a4: mov      rcx, [rax+0xb8]
+18032e8ab: mov      [rcx+0x18], rdx
+18032e8af: mov      rdx, rsi
+18032e8b2: mov      rax, [rip+0x1e2b777]                     mem@0x18215a030 val=0x20005367
+18032e8b9: cmp      [r8], rax
+18032e8bc: cmove    rdx, r8
+18032e8c0: test     rdx, rdx
+18032e8c3: je       0x18032ec60                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x830
+18032e8c9: mov      rax, [rip+0x1e13de8]                     mem@0x1821426b8 val=0x20008467
+18032e8d0: mov      rcx, [rax+0xb8]
+18032e8d7: add      rcx, 0x18
+18032e8db: call     0x1801b9ea0
+18032e8e0: mov      rax, [rip+0x1e195b1]                     mem@0x182147e98 val=0x2000894d
+18032e8e7: cmp      [rax+0xe4], 0
+18032e8ee: jne      0x18032e8ff                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x4cf
+18032e8f0: mov      rcx, rax
+18032e8f3: call     0x1801bad10
+18032e8f8: mov      rax, [rip+0x1e19599]                     mem@0x182147e98 val=0x2000894d
+18032e8ff: mov      rax, [rax+0xb8]
+18032e906: mov      rcx, [rip+0x1e2b723]                     mem@0x18215a030 val=0x20005367
+18032e90d: mov      rdi, [rax+0x50]
+18032e911: call     0x1801bac30
+18032e916: mov      r8, [rip+0x1e4774b]                      mem@0x182176068 val=0x60014081
+18032e91d: xor      r9d, r9d
+18032e920: xor      edx, edx
+18032e922: mov      rcx, rax
+18032e925: mov      rbx, rax
+18032e928: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032e92d: xor      r8d, r8d
+18032e930: mov      rdx, rbx
+18032e933: mov      rcx, rdi
+18032e936: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e93b: mov      r8, rax
+18032e93e: mov      rdx, rsi
+18032e941: test     rax, rax
+18032e944: jne      0x18032e95a                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x52a
+18032e946: mov      rax, [rip+0x1e1954b]                     mem@0x182147e98 val=0x2000894d
+18032e94d: mov      rcx, [rax+0xb8]
+18032e954: mov      [rcx+0x50], rsi
+18032e958: jmp      0x18032e99d                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x56d
+18032e95a: mov      rax, [rip+0x1e2b6cf]                     mem@0x18215a030 val=0x20005367
+18032e961: cmp      [r8], rax
+18032e964: cmove    rdx, r8
+18032e968: test     rdx, rdx
+18032e96b: je       0x18032ec54                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x824
+18032e971: mov      rax, [rip+0x1e19520]                     mem@0x182147e98 val=0x2000894d
+18032e978: mov      rcx, [rax+0xb8]
+18032e97f: mov      [rcx+0x50], rdx
+18032e983: mov      rdx, rsi
+18032e986: mov      rax, [rip+0x1e2b6a3]                     mem@0x18215a030 val=0x20005367
+18032e98d: cmp      [r8], rax
+18032e990: cmove    rdx, r8
+18032e994: test     rdx, rdx
+18032e997: je       0x18032ec48                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x818
+18032e99d: mov      rax, [rip+0x1e194f4]                     mem@0x182147e98 val=0x2000894d
+18032e9a4: mov      rcx, [rax+0xb8]
+18032e9ab: add      rcx, 0x50
+18032e9af: call     0x1801b9ea0
+18032e9b4: mov      rax, [rip+0x1e194dd]                     mem@0x182147e98 val=0x2000894d
+18032e9bb: mov      rcx, [rax+0xb8]
+18032e9c2: mov      rdi, [rcx+0x48]
+18032e9c6: mov      rcx, [rip+0x1e2b663]                     mem@0x18215a030 val=0x20005367
+18032e9cd: call     0x1801bac30
+18032e9d2: mov      r8, [rip+0x1e476ff]                      mem@0x1821760d8 val=0x60014083
+18032e9d9: xor      r9d, r9d
+18032e9dc: xor      edx, edx
+18032e9de: mov      rcx, rax
+18032e9e1: mov      rbx, rax
+18032e9e4: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032e9e9: xor      r8d, r8d
+18032e9ec: mov      rdx, rbx
+18032e9ef: mov      rcx, rdi
+18032e9f2: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032e9f7: mov      r8, rax
+18032e9fa: mov      rdx, rsi
+18032e9fd: test     rax, rax
+18032ea00: jne      0x18032ea16                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x5e6
+18032ea02: mov      rax, [rip+0x1e1948f]                     mem@0x182147e98 val=0x2000894d
+18032ea09: mov      rcx, [rax+0xb8]
+18032ea10: mov      [rcx+0x48], rsi
+18032ea14: jmp      0x18032ea59                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x629
+18032ea16: mov      rax, [rip+0x1e2b613]                     mem@0x18215a030 val=0x20005367
+18032ea1d: cmp      [r8], rax
+18032ea20: cmove    rdx, r8
+18032ea24: test     rdx, rdx
+18032ea27: je       0x18032ec3c                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x80c
+18032ea2d: mov      rax, [rip+0x1e19464]                     mem@0x182147e98 val=0x2000894d
+18032ea34: mov      rcx, [rax+0xb8]
+18032ea3b: mov      [rcx+0x48], rdx
+18032ea3f: mov      rdx, rsi
+18032ea42: mov      rax, [rip+0x1e2b5e7]                     mem@0x18215a030 val=0x20005367
+18032ea49: cmp      [r8], rax
+18032ea4c: cmove    rdx, r8
+18032ea50: test     rdx, rdx
+18032ea53: je       0x18032ec30                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x800
+18032ea59: mov      rax, [rip+0x1e19438]                     mem@0x182147e98 val=0x2000894d
+18032ea60: mov      rcx, [rax+0xb8]
+18032ea67: add      rcx, 0x48
+18032ea6b: call     0x1801b9ea0
+18032ea70: mov      rax, [rip+0x1e19421]                     mem@0x182147e98 val=0x2000894d
+18032ea77: mov      rcx, [rax+0xb8]
+18032ea7e: mov      rdi, [rcx+0x8]
+18032ea82: mov      rcx, [rip+0x1e327cf]                     mem@0x182161258 val=0x2000d511
+18032ea89: call     0x1801bac30
+18032ea8e: mov      r8, [rip+0x1e476b3]                      mem@0x182176148 val=0x60014085
+18032ea95: xor      r9d, r9d
+18032ea98: xor      edx, edx
+18032ea9a: mov      rcx, rax
+18032ea9d: mov      rbx, rax
+18032eaa0: call     0x180715130                              -> UnityEngine.UIElements.Layout.LayoutBaselineFunction::Invoke() -> float +0x240
+18032eaa5: xor      r8d, r8d
+18032eaa8: mov      rdx, rbx
+18032eaab: mov      rcx, rdi
+18032eaae: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032eab3: mov      rbx, rax
+18032eab6: test     rax, rax
+18032eab9: jne      0x18032ead2                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x6a2
+18032eabb: mov      rax, [rip+0x1e193d6]                     mem@0x182147e98 val=0x2000894d
+18032eac2: mov      rdx, rsi
+18032eac5: mov      rcx, [rax+0xb8]
+18032eacc: mov      [rcx+0x8], rsi
+18032ead0: jmp      0x18032eb1d                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x6ed
+18032ead2: mov      rdi, [rip+0x1e3277f]                     mem@0x182161258 val=0x2000d511
+18032ead9: mov      rcx, rbx
+18032eadc: mov      rdx, rdi
+18032eadf: call     0x1801b9ec0
+18032eae4: test     rax, rax
+18032eae7: je       0x18032ec24                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x7f4
+18032eaed: mov      rcx, [rip+0x1e193a4]                     mem@0x182147e98 val=0x2000894d
+18032eaf4: mov      rdx, [rcx+0xb8]
+18032eafb: mov      rcx, rbx
+18032eafe: mov      [rdx+0x8], rax
+18032eb02: mov      rdi, [rip+0x1e3274f]                     mem@0x182161258 val=0x2000d511
+18032eb09: mov      rdx, rdi
+18032eb0c: call     0x1801b9ec0
+18032eb11: mov      rdx, rax
+18032eb14: test     rax, rax
+18032eb17: je       0x18032ec18                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x7e8
+18032eb1d: mov      rax, [rip+0x1e19374]                     mem@0x182147e98 val=0x2000894d
+18032eb24: mov      rcx, [rax+0xb8]
+18032eb2b: add      rcx, 8
+18032eb2f: call     0x1801b9ea0
+18032eb34: mov      rax, [rip+0x1e4727d]                     mem@0x182175db8 val=0x20007021
+18032eb3b: mov      rcx, [rax+0xb8]
+18032eb42: mov      rdi, [rcx+0x18]
+18032eb46: mov      rcx, [rip+0x1e2b4e3]                     mem@0x18215a030 val=0x20005367
+18032eb4d: call     0x1801bac30
+18032eb52: mov      r8, [rip+0x1e4781f]                      mem@0x182176378 val=0x60014067
+18032eb59: xor      r9d, r9d
+18032eb5c: xor      edx, edx
+18032eb5e: mov      rcx, rax
+18032eb61: mov      rbx, rax
+18032eb64: call     0x18031ef00                              -> System.Action::.ctor() -> void | System.Threading.ThreadStart::.ctor() -> void
+18032eb69: xor      r8d, r8d
+18032eb6c: mov      rdx, rbx
+18032eb6f: mov      rcx, rdi
+18032eb72: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+18032eb77: mov      r8, rax
+18032eb7a: test     rax, rax
+18032eb7d: jne      0x18032eb93                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x763
+18032eb7f: mov      rax, [rip+0x1e47232]                     mem@0x182175db8 val=0x20007021
+18032eb86: mov      rcx, [rax+0xb8]
+18032eb8d: mov      [rcx+0x18], rsi
+18032eb91: jmp      0x18032ebce                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x79e
+18032eb93: mov      rax, [rip+0x1e2b496]                     mem@0x18215a030 val=0x20005367
+18032eb9a: mov      rdx, rsi
+18032eb9d: cmp      [r8], rax
+18032eba0: cmove    rdx, r8
+18032eba4: test     rdx, rdx
+18032eba7: je       0x18032ec0c                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x7dc
+18032eba9: mov      rax, [rip+0x1e47208]                     mem@0x182175db8 val=0x20007021
+18032ebb0: mov      rcx, [rax+0xb8]
+18032ebb7: mov      [rcx+0x18], rdx
+18032ebbb: mov      rdx, [rip+0x1e2b46e]                     mem@0x18215a030 val=0x20005367
+18032ebc2: cmp      [r8], rdx
+18032ebc5: cmove    rsi, r8
+18032ebc9: test     rsi, rsi
+18032ebcc: je       0x18032ec03                              -> Assets.Scripts.Tools.Potato::Init() -> void +0x7d3
+18032ebce: mov      rax, [rip+0x1e471e3]                     mem@0x182175db8 val=0x20007021
+18032ebd5: mov      rdx, rsi
+18032ebd8: mov      rcx, [rax+0xb8]
+18032ebdf: add      rcx, 0x18
+18032ebe3: mov      rsi, [rsp+0x30]
+18032ebe8: mov      rbx, [rsp+0x38]
+18032ebed: add      rsp, 0x20
+18032ebf1: pop      rdi
+18032ebf2: jmp      0x1801b9ea0
+18032ebf7: mov      rdx, rax
+18032ebfa: mov      rcx, r8
+18032ebfd: call     0x1801b9ee0
+18032ec02: int3
+18032ec03: mov      rcx, r8
+18032ec06: call     0x1801b9ee0
+18032ec0b: int3
+18032ec0c: mov      rdx, rax
+18032ec0f: mov      rcx, r8
+18032ec12: call     0x1801b9ee0
+18032ec17: int3
+18032ec18: mov      rdx, rdi
+18032ec1b: mov      rcx, rbx
+18032ec1e: call     0x1801b9ee0
+18032ec23: int3
+18032ec24: mov      rdx, rdi
+18032ec27: mov      rcx, rbx
+18032ec2a: call     0x1801b9ee0
+18032ec2f: int3
+18032ec30: mov      rdx, rax
+18032ec33: mov      rcx, r8
+18032ec36: call     0x1801b9ee0
+18032ec3b: int3
+18032ec3c: mov      rdx, rax
+18032ec3f: mov      rcx, r8
+18032ec42: call     0x1801b9ee0
+18032ec47: int3
+18032ec48: mov      rdx, rax
+18032ec4b: mov      rcx, r8
+18032ec4e: call     0x1801b9ee0
+18032ec53: int3
+18032ec54: mov      rdx, rax
+18032ec57: mov      rcx, r8
+18032ec5a: call     0x1801b9ee0
+18032ec5f: int3
+18032ec60: mov      rdx, rax
+18032ec63: mov      rcx, r8
+18032ec66: call     0x1801b9ee0
+18032ec6b: int3
+18032ec6c: mov      rdx, rax
+18032ec6f: mov      rcx, r8
+18032ec72: call     0x1801b9ee0
+18032ec77: int3
+18032ec78: mov      rdx, rax
+18032ec7b: mov      rcx, r8
+18032ec7e: call     0x1801b9ee0
+18032ec83: int3
+18032ec84: mov      rdx, rax
+18032ec87: mov      rcx, r8
+18032ec8a: call     0x1801b9ee0
+18032ec8f: int3
+18032ec90: mov      rdx, rdi
+18032ec93: mov      rcx, rbx
+18032ec96: call     0x1801b9ee0
+18032ec9b: int3
+18032ec9c: mov      rdx, rdi
+18032ec9f: mov      rcx, rbx
+18032eca2: call     0x1801b9ee0
+18032eca7: int3
+18032eca8: mov      rdx, rax
+18032ecab: mov      rcx, r8
+18032ecae: call     0x1801b9ee0
+18032ecb3: int3
+18032ecb4: mov      rdx, rax
+18032ecb7: mov      rcx, r8
+18032ecba: call     0x1801b9ee0
+18032ecbf: int3
+18032ecc0: mov      rdx, rax
+18032ecc3: mov      rcx, r8
+18032ecc6: call     0x1801b9ee0
+18032eccb: int3
+

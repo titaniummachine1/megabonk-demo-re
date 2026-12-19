@@ -1,0 +1,327 @@
+﻿====================================================================================================
+[40262] 0x1802ed2d0  .DetectPickups::Start() -> void
+1802ed2d0: push     rsi
+1802ed2d2: sub      rsp, 0x20
+1802ed2d6: cmp      [rip+0x1f9ce0f], 0                       mem@0x18228a0ec val=0x1face28000026b5
+1802ed2dd: mov      rsi, rcx
+1802ed2e0: jne      0x1802ed33d                              -> .DetectPickups::Start() -> void +0x6d
+1802ed2e2: lea      rcx, [rip+0x1e71c4f]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed2e9: call     0x1801baa40
+1802ed2ee: lea      rcx, [rip+0x1e7277b]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed2f5: call     0x1801baa40
+1802ed2fa: lea      rcx, [rip+0x1e8878f]                     mem@0x182175a90 val=0x60013a8f
+1802ed301: call     0x1801baa40
+1802ed306: lea      rcx, [rip+0x1e887f3]                     mem@0x182175b00 val=0x60013a93
+1802ed30d: call     0x1801baa40
+1802ed312: lea      rcx, [rip+0x1e88a9f]                     mem@0x182175db8 val=0x20007021
+1802ed319: call     0x1801baa40
+1802ed31e: lea      rcx, [rip+0x1e55393]                     mem@0x1821426b8 val=0x20008467
+1802ed325: call     0x1801baa40
+1802ed32a: lea      rcx, [rip+0x1e5ad97]                     mem@0x1821480c8 val=0x2000897f
+1802ed331: call     0x1801baa40
+1802ed336: mov      [rip+0x1f9cdaf], 1                       mem@0x18228a0ec val=0x1face28000026b5
+1802ed33d: mov      rax, [rip+0x1e88a74]                     mem@0x182175db8 val=0x20007021
+1802ed344: mov      [rsp+0x30], rbx
+1802ed349: mov      [rsp+0x38], rdi
+1802ed34e: mov      rcx, [rax+0xb8]
+1802ed355: mov      rcx, [rcx]
+1802ed358: test     rcx, rcx
+1802ed35b: je       0x1802ed526                              -> .DetectPickups::Start() -> void +0x256
+1802ed361: xor      edx, edx
+1802ed363: call     0x1802a0810                              -> .GameManager::GetPlayerInventory() -> PlayerInventory
+1802ed368: test     rax, rax
+1802ed36b: jne      0x1802ed430                              -> .DetectPickups::Start() -> void +0x160
+1802ed371: mov      rax, [rip+0x1e55340]                     mem@0x1821426b8 val=0x20008467
+1802ed378: mov      rcx, [rax+0xb8]
+1802ed37f: mov      rdi, [rcx]
+1802ed382: mov      rcx, [rip+0x1e726e7]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed389: call     0x1801bac30
+1802ed38e: mov      r8, [rip+0x1e886fb]                      mem@0x182175a90 val=0x60013a8f
+1802ed395: xor      r9d, r9d
+1802ed398: mov      rdx, rsi
+1802ed39b: mov      rcx, rax
+1802ed39e: mov      rbx, rax
+1802ed3a1: call     0x1803ed310                              -> System.AsyncCallback::.ctor() -> void | System.Threading.TimerCallback::.ctor() -> void
+1802ed3a6: xor      r8d, r8d
+1802ed3a9: mov      rdx, rbx
+1802ed3ac: mov      rcx, rdi
+1802ed3af: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+1802ed3b4: mov      rbx, rax
+1802ed3b7: test     rax, rax
+1802ed3ba: jne      0x1802ed3d1                              -> .DetectPickups::Start() -> void +0x101
+1802ed3bc: mov      rax, [rip+0x1e552f5]                     mem@0x1821426b8 val=0x20008467
+1802ed3c3: mov      rcx, [rax+0xb8]
+1802ed3ca: xor      eax, eax
+1802ed3cc: mov      [rcx], rbx
+1802ed3cf: jmp      0x1802ed418                              -> .DetectPickups::Start() -> void +0x148
+1802ed3d1: mov      rdi, [rip+0x1e72698]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed3d8: mov      rcx, rbx
+1802ed3db: mov      rdx, rdi
+1802ed3de: call     0x1801b9ec0
+1802ed3e3: test     rax, rax
+1802ed3e6: je       0x1802ed538                              -> .DetectPickups::Start() -> void +0x268
+1802ed3ec: mov      rcx, [rip+0x1e552c5]                     mem@0x1821426b8 val=0x20008467
+1802ed3f3: mov      rdx, [rcx+0xb8]
+1802ed3fa: mov      rcx, rbx
+1802ed3fd: mov      [rdx], rax
+1802ed400: mov      rdi, [rip+0x1e72669]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed407: mov      rdx, rdi
+1802ed40a: call     0x1801b9ec0
+1802ed40f: test     rax, rax
+1802ed412: je       0x1802ed52c                              -> .DetectPickups::Start() -> void +0x25c
+1802ed418: mov      rcx, [rip+0x1e55299]                     mem@0x1821426b8 val=0x20008467
+1802ed41f: mov      rdx, rax
+1802ed422: mov      rcx, [rcx+0xb8]
+1802ed429: call     0x1801b9ea0
+1802ed42e: jmp      0x1802ed462                              -> .DetectPickups::Start() -> void +0x192
+1802ed430: xor      ecx, ecx
+1802ed432: call     0x18034c1f0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::HasStats() -> bool
+1802ed437: test     al, al
+1802ed439: je       0x1802ed462                              -> .DetectPickups::Start() -> void +0x192
+1802ed43b: mov      rbx, [rsi+0x20]
+1802ed43f: xor      edx, edx
+1802ed441: mov      ecx, 0x1d
+1802ed446: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+1802ed44b: test     rbx, rbx
+1802ed44e: je       0x1802ed526                              -> .DetectPickups::Start() -> void +0x256
+1802ed454: xor      r8d, r8d
+1802ed457: movaps   xmm1, xmm0
+1802ed45a: mov      rcx, rbx
+1802ed45d: call     0x1817c5b60                              -> UnityEngine.SphereCollider::set_radius() -> void
+1802ed462: mov      rax, [rip+0x1e5ac5f]                     mem@0x1821480c8 val=0x2000897f
+1802ed469: mov      rcx, [rax+0xb8]
+1802ed470: mov      rdi, [rcx]
+1802ed473: mov      rcx, [rip+0x1e71abe]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed47a: call     0x1801bac30
+1802ed47f: mov      r8, [rip+0x1e8867a]                      mem@0x182175b00 val=0x60013a93
+1802ed486: xor      r9d, r9d
+1802ed489: mov      rdx, rsi
+1802ed48c: mov      rcx, rax
+1802ed48f: mov      rbx, rax
+1802ed492: call     0x1803ed4f0                              -> .ErrorDelegate::.ctor() -> void | .StatusDelegate::.ctor() -> void
+1802ed497: xor      r8d, r8d
+1802ed49a: mov      rdx, rbx
+1802ed49d: mov      rcx, rdi
+1802ed4a0: call     0x180fb6650                              -> System.Delegate::Combine() -> System.Delegate
+1802ed4a5: mov      rbx, rax
+1802ed4a8: test     rax, rax
+1802ed4ab: jne      0x1802ed4c2                              -> .DetectPickups::Start() -> void +0x1f2
+1802ed4ad: mov      rax, [rip+0x1e5ac14]                     mem@0x1821480c8 val=0x2000897f
+1802ed4b4: mov      rcx, [rax+0xb8]
+1802ed4bb: xor      eax, eax
+1802ed4bd: mov      [rcx], rbx
+1802ed4c0: jmp      0x1802ed501                              -> .DetectPickups::Start() -> void +0x231
+1802ed4c2: mov      rdi, [rip+0x1e71a6f]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed4c9: mov      rcx, rbx
+1802ed4cc: mov      rdx, rdi
+1802ed4cf: call     0x1801b9ec0
+1802ed4d4: test     rax, rax
+1802ed4d7: je       0x1802ed550                              -> .DetectPickups::Start() -> void +0x280
+1802ed4d9: mov      rcx, [rip+0x1e5abe8]                     mem@0x1821480c8 val=0x2000897f
+1802ed4e0: mov      rdx, [rcx+0xb8]
+1802ed4e7: mov      rcx, rbx
+
+====================================================================================================
+[40263] 0x1802ed230  .DetectPickups::OnInventoryInit() -> void
+1802ed230: push     rbx
+1802ed232: sub      rsp, 0x20
+1802ed236: mov      rbx, rcx
+1802ed239: xor      ecx, ecx
+1802ed23b: call     0x18034c1f0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::HasStats() -> bool
+1802ed240: test     al, al
+1802ed242: je       0x1802ed26c                              -> .DetectPickups::OnInventoryInit() -> void +0x3c
+1802ed244: mov      rbx, [rbx+0x20]
+1802ed248: xor      edx, edx
+1802ed24a: mov      ecx, 0x1d
+1802ed24f: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+1802ed254: test     rbx, rbx
+1802ed257: je       0x1802ed272                              -> .DetectPickups::OnInventoryInit() -> void +0x42
+1802ed259: xor      r8d, r8d
+1802ed25c: movaps   xmm1, xmm0
+1802ed25f: mov      rcx, rbx
+1802ed262: add      rsp, 0x20
+1802ed266: pop      rbx
+1802ed267: jmp      0x1817c5b60                              -> UnityEngine.SphereCollider::set_radius() -> void
+1802ed26c: add      rsp, 0x20
+1802ed270: pop      rbx
+1802ed271: ret
+1802ed272: call     0x1801bac80
+1802ed277: int3
+
+====================================================================================================
+[40264] 0x1802ed010  .DetectPickups::OnDestroy() -> void
+1802ed010: mov      [rsp+0x8], rbx
+1802ed015: mov      [rsp+0x10], rsi
+1802ed01a: push     rdi
+1802ed01b: sub      rsp, 0x20
+1802ed01f: cmp      [rip+0x1f9d0c7], 0                       mem@0x18228a0ed val=0xc001face28000026
+1802ed026: mov      rsi, rcx
+1802ed029: jne      0x1802ed07a                              -> .DetectPickups::OnDestroy() -> void +0x6a
+1802ed02b: lea      rcx, [rip+0x1e71f06]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed032: call     0x1801baa40
+1802ed037: lea      rcx, [rip+0x1e72a32]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed03e: call     0x1801baa40
+1802ed043: lea      rcx, [rip+0x1e88a46]                     mem@0x182175a90 val=0x60013a8f
+1802ed04a: call     0x1801baa40
+1802ed04f: lea      rcx, [rip+0x1e88aaa]                     mem@0x182175b00 val=0x60013a93
+1802ed056: call     0x1801baa40
+1802ed05b: lea      rcx, [rip+0x1e55656]                     mem@0x1821426b8 val=0x20008467
+1802ed062: call     0x1801baa40
+1802ed067: lea      rcx, [rip+0x1e5b05a]                     mem@0x1821480c8 val=0x2000897f
+1802ed06e: call     0x1801baa40
+1802ed073: mov      [rip+0x1f9d073], 1                       mem@0x18228a0ed val=0xc001face28000026
+1802ed07a: mov      rax, [rip+0x1e5b047]                     mem@0x1821480c8 val=0x2000897f
+1802ed081: mov      rcx, [rax+0xb8]
+1802ed088: mov      rdi, [rcx]
+1802ed08b: mov      rcx, [rip+0x1e71ea6]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed092: call     0x1801bac30
+1802ed097: mov      r8, [rip+0x1e88a62]                      mem@0x182175b00 val=0x60013a93
+1802ed09e: xor      r9d, r9d
+1802ed0a1: mov      rdx, rsi
+1802ed0a4: mov      rcx, rax
+1802ed0a7: mov      rbx, rax
+1802ed0aa: call     0x1803ed4f0                              -> .ErrorDelegate::.ctor() -> void | .StatusDelegate::.ctor() -> void
+1802ed0af: xor      r8d, r8d
+1802ed0b2: mov      rdx, rbx
+1802ed0b5: mov      rcx, rdi
+1802ed0b8: call     0x180fb82f0                              -> System.Delegate::Remove() -> System.Delegate
+1802ed0bd: mov      rbx, rax
+1802ed0c0: test     rax, rax
+1802ed0c3: jne      0x1802ed0da                              -> .DetectPickups::OnDestroy() -> void +0xca
+1802ed0c5: mov      rax, [rip+0x1e5affc]                     mem@0x1821480c8 val=0x2000897f
+1802ed0cc: mov      rcx, [rax+0xb8]
+1802ed0d3: xor      eax, eax
+1802ed0d5: mov      [rcx], rbx
+1802ed0d8: jmp      0x1802ed121                              -> .DetectPickups::OnDestroy() -> void +0x111
+1802ed0da: mov      rdi, [rip+0x1e71e57]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed0e1: mov      rcx, rbx
+1802ed0e4: mov      rdx, rdi
+1802ed0e7: call     0x1801b9ec0
+1802ed0ec: test     rax, rax
+1802ed0ef: je       0x1802ed1fb                              -> .DetectPickups::OnDestroy() -> void +0x1eb
+1802ed0f5: mov      rcx, [rip+0x1e5afcc]                     mem@0x1821480c8 val=0x2000897f
+1802ed0fc: mov      rdx, [rcx+0xb8]
+1802ed103: mov      rcx, rbx
+1802ed106: mov      [rdx], rax
+1802ed109: mov      rdi, [rip+0x1e71e28]                     mem@0x18215ef38 val=0x2000d4a3
+1802ed110: mov      rdx, rdi
+1802ed113: call     0x1801b9ec0
+1802ed118: test     rax, rax
+1802ed11b: je       0x1802ed21f                              -> .DetectPickups::OnDestroy() -> void +0x20f
+1802ed121: mov      rcx, [rip+0x1e5afa0]                     mem@0x1821480c8 val=0x2000897f
+1802ed128: mov      rdx, rax
+1802ed12b: mov      rcx, [rcx+0xb8]
+1802ed132: call     0x1801b9ea0
+1802ed137: mov      rax, [rip+0x1e5557a]                     mem@0x1821426b8 val=0x20008467
+1802ed13e: mov      rcx, [rax+0xb8]
+1802ed145: mov      rdi, [rcx]
+1802ed148: mov      rcx, [rip+0x1e72921]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed14f: call     0x1801bac30
+1802ed154: mov      r8, [rip+0x1e88935]                      mem@0x182175a90 val=0x60013a8f
+1802ed15b: xor      r9d, r9d
+1802ed15e: mov      rdx, rsi
+1802ed161: mov      rcx, rax
+1802ed164: mov      rbx, rax
+1802ed167: call     0x1803ed310                              -> System.AsyncCallback::.ctor() -> void | System.Threading.TimerCallback::.ctor() -> void
+1802ed16c: xor      r8d, r8d
+1802ed16f: mov      rdx, rbx
+1802ed172: mov      rcx, rdi
+1802ed175: call     0x180fb82f0                              -> System.Delegate::Remove() -> System.Delegate
+1802ed17a: mov      rbx, rax
+1802ed17d: test     rax, rax
+1802ed180: jne      0x1802ed197                              -> .DetectPickups::OnDestroy() -> void +0x187
+1802ed182: mov      rax, [rip+0x1e5552f]                     mem@0x1821426b8 val=0x20008467
+1802ed189: mov      rcx, [rax+0xb8]
+1802ed190: xor      eax, eax
+1802ed192: mov      [rcx], rbx
+1802ed195: jmp      0x1802ed1d6                              -> .DetectPickups::OnDestroy() -> void +0x1c6
+1802ed197: mov      rdi, [rip+0x1e728d2]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed19e: mov      rcx, rbx
+1802ed1a1: mov      rdx, rdi
+1802ed1a4: call     0x1801b9ec0
+1802ed1a9: test     rax, rax
+1802ed1ac: je       0x1802ed213                              -> .DetectPickups::OnDestroy() -> void +0x203
+1802ed1ae: mov      rcx, [rip+0x1e55503]                     mem@0x1821426b8 val=0x20008467
+1802ed1b5: mov      rdx, [rcx+0xb8]
+1802ed1bc: mov      rcx, rbx
+1802ed1bf: mov      [rdx], rax
+1802ed1c2: mov      rdi, [rip+0x1e728a7]                     mem@0x18215fa70 val=0x2000d4c5
+1802ed1c9: mov      rdx, rdi
+1802ed1cc: call     0x1801b9ec0
+1802ed1d1: test     rax, rax
+1802ed1d4: je       0x1802ed207                              -> .DetectPickups::OnDestroy() -> void +0x1f7
+1802ed1d6: mov      rcx, [rip+0x1e554db]                     mem@0x1821426b8 val=0x20008467
+1802ed1dd: mov      rdx, rax
+1802ed1e0: mov      rcx, [rcx+0xb8]
+1802ed1e7: mov      rbx, [rsp+0x30]
+1802ed1ec: mov      rsi, [rsp+0x38]
+1802ed1f1: add      rsp, 0x20
+1802ed1f5: pop      rdi
+1802ed1f6: jmp      0x1801b9ea0
+1802ed1fb: mov      rdx, rdi
+1802ed1fe: mov      rcx, rbx
+1802ed201: call     0x1801b9ee0
+1802ed206: int3
+1802ed207: mov      rdx, rdi
+1802ed20a: mov      rcx, rbx
+1802ed20d: call     0x1801b9ee0
+1802ed212: int3
+1802ed213: mov      rdx, rdi
+1802ed216: mov      rcx, rbx
+1802ed219: call     0x1801b9ee0
+1802ed21e: int3
+
+====================================================================================================
+[40265] 0x1802ed280  .DetectPickups::OnStatUpdated() -> void
+1802ed280: cmp      edx, 0x1d
+1802ed283: jne      0x1802ed2c0                              -> .DetectPickups::OnStatUpdated() -> void +0x40
+1802ed285: push     rbx
+1802ed286: sub      rsp, 0x20
+1802ed28a: mov      rbx, rcx
+1802ed28d: xor      ecx, ecx
+1802ed28f: call     0x18034c1f0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::HasStats() -> bool
+1802ed294: test     al, al
+1802ed296: je       0x1802ed2bb                              -> .DetectPickups::OnStatUpdated() -> void +0x3b
+1802ed298: mov      rbx, [rbx+0x20]
+1802ed29c: xor      edx, edx
+1802ed29e: mov      ecx, 0x1d
+1802ed2a3: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+1802ed2a8: test     rbx, rbx
+1802ed2ab: je       0x1802ed2c1                              -> .DetectPickups::OnStatUpdated() -> void +0x41
+1802ed2ad: xor      r8d, r8d
+1802ed2b0: movaps   xmm1, xmm0
+1802ed2b3: mov      rcx, rbx
+1802ed2b6: call     0x1817c5b60                              -> UnityEngine.SphereCollider::set_radius() -> void
+1802ed2bb: add      rsp, 0x20
+1802ed2bf: pop      rbx
+1802ed2c0: ret
+1802ed2c1: call     0x1801bac80
+1802ed2c6: int3
+
+====================================================================================================
+[40266] 0x1802ed230  .DetectPickups::UpdateRadius() -> void
+1802ed230: push     rbx
+1802ed232: sub      rsp, 0x20
+1802ed236: mov      rbx, rcx
+1802ed239: xor      ecx, ecx
+1802ed23b: call     0x18034c1f0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::HasStats() -> bool
+1802ed240: test     al, al
+1802ed242: je       0x1802ed26c                              -> .DetectPickups::OnInventoryInit() -> void +0x3c
+1802ed244: mov      rbx, [rbx+0x20]
+1802ed248: xor      edx, edx
+1802ed24a: mov      ecx, 0x1d
+1802ed24f: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+1802ed254: test     rbx, rbx
+1802ed257: je       0x1802ed272                              -> .DetectPickups::OnInventoryInit() -> void +0x42
+1802ed259: xor      r8d, r8d
+1802ed25c: movaps   xmm1, xmm0
+1802ed25f: mov      rcx, rbx
+1802ed262: add      rsp, 0x20
+1802ed266: pop      rbx
+1802ed267: jmp      0x1817c5b60                              -> UnityEngine.SphereCollider::set_radius() -> void
+1802ed26c: add      rsp, 0x20
+1802ed270: pop      rbx
+1802ed271: ret
+1802ed272: call     0x1801bac80
+1802ed277: int3
+

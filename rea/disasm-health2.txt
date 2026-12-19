@@ -1,0 +1,1165 @@
+﻿====================================================================================================
+[41415] 0x1803483e0  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void
+1803483e0: push     rbx
+1803483e2: sub      rsp, 0x70
+1803483e6: cmp      [rip+0x1f41f4f], 0                       mem@0x18228a33c val=0x352001fae28c
+1803483ed: mov      rbx, rcx
+1803483f0: movaps   [rsp+0x50], xmm7
+1803483f5: jne      0x180348416                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x36
+1803483f7: lea      rcx, [rip+0x1dfa47a]                     mem@0x182142878 val=0x20008475
+1803483fe: call     0x1801baa40
+180348403: lea      rcx, [rip+0x1dffa8e]                     mem@0x182147e98 val=0x2000894d
+18034840a: call     0x1801baa40
+18034840f: mov      [rip+0x1f41f26], 1                       mem@0x18228a33c val=0x352001fae28c
+180348416: movss    xmm0, [rbx+0x68]
+18034841b: xorps    xmm7, xmm7
+18034841e: comiss   xmm0, xmm7
+180348421: movaps   [rsp+0x60], xmm6
+180348426: jbe      0x18034849b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0xbb
+180348428: mov      rax, [rip+0x1dfa449]                     mem@0x182142878 val=0x20008475
+18034842f: movaps   xmm6, xmm0
+180348432: cmp      [rax+0xe4], 0
+180348439: jne      0x18034844a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x6a
+18034843b: mov      rcx, rax
+18034843e: call     0x1801bad10
+180348443: mov      rax, [rip+0x1dfa42e]                     mem@0x182142878 val=0x20008475
+18034844a: mov      rax, [rax+0xb8]
+180348451: subss    xmm6, [rax+0xc]
+180348456: comiss   xmm7, xmm6
+180348459: movss    [rbx+0x68], xmm6
+18034845e: jb       0x18034849b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0xbb
+180348460: mov      rax, [rip+0x1dffa31]                     mem@0x182147e98 val=0x2000894d
+180348467: cmp      [rax+0xe4], 0
+18034846e: jne      0x18034847f                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x9f
+180348470: mov      rcx, rax
+180348473: call     0x1801bad10
+180348478: mov      rax, [rip+0x1dffa19]                     mem@0x182147e98 val=0x2000894d
+18034847f: mov      rax, [rax+0xb8]
+180348486: mov      r8, [rax+0x28]
+18034848a: test     r8, r8
+18034848d: je       0x18034849b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0xbb
+18034848f: mov      rdx, [r8+0x28]
+180348493: mov      rcx, [r8+0x40]
+180348497: call     [r8+0x18]
+18034849b: cmp      [rip+0x1f41e98], 0                       mem@0x18228a33a val=0x352001fae28c0000
+1803484a2: jne      0x1803484c3                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0xe3
+1803484a4: lea      rcx, [rip+0x1dfa27d]                     mem@0x182142728 val=0x2000846f
+1803484ab: call     0x1801baa40
+1803484b0: lea      rcx, [rip+0x1dff9e1]                     mem@0x182147e98 val=0x2000894d
+1803484b7: call     0x1801baa40
+1803484bc: mov      [rip+0x1f41e77], 1                       mem@0x18228a33a val=0x352001fae28c0000
+1803484c3: cmp      [rbx+0x40], 0
+1803484c7: mov      [rsp+0x80], rbp
+1803484cf: mov      [rsp+0x88], rsi
+1803484d7: mov      [rsp+0x90], rdi
+1803484df: movaps   [rsp+0x40], xmm8
+1803484e5: jle      0x18034861c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x23c
+1803484eb: xor      edx, edx
+1803484ed: mov      ecx, 0x11
+1803484f2: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+1803484f7: movaps   xmm6, xmm0
+1803484fa: comiss   xmm7, xmm6
+1803484fd: jae      0x18034861c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x23c
+180348503: xor      esi, esi
+180348505: xor      edi, edi
+180348507: cmp      [rbx+0x40], esi
+18034850a: jle      0x1803485c9                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x1e9
+180348510: xorps    xmm0, xmm0
+180348513: cvtss2sd xmm0, xmm6
+180348517: call     0x18024e790
+18034851c: cvttsd2si ebp, xmm0
+180348520: movd     xmm8, ebp
+180348525: cvtdq2ps xmm8, xmm8
+180348529: nop      [rax]
+180348530: cmp      [rip+0x1f4199b], 0                       mem@0x182289ed2 val=0x186001face280000
+180348537: jne      0x18034854c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x16c
+180348539: lea      rcx, [rip+0x1df5840]                     mem@0x18213dd80 val=0x2000808f
+180348540: call     0x1801baa40
+180348545: mov      [rip+0x1f41986], 1                       mem@0x182289ed2 val=0x186001face280000
+18034854c: mov      rcx, [rip+0x1df582d]                     mem@0x18213dd80 val=0x2000808f
+180348553: cmp      [rcx+0xe4], 0
+18034855a: jne      0x180348561                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x181
+18034855c: call     0x1801bad10
+180348561: mov      rax, [rip+0x1dfa1c0]                     mem@0x182142728 val=0x2000846f
+180348568: cmp      [rax+0xe4], 0
+18034856f: jne      0x180348580                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x1a0
+180348571: mov      rcx, rax
+180348574: call     0x1801bad10
+180348579: mov      rax, [rip+0x1dfa1a8]                     mem@0x182142728 val=0x2000846f
+180348580: mov      rax, [rax+0xb8]
+180348587: mov      rcx, [rax]
+18034858a: test     rcx, rcx
+18034858d: je       0x18034889a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x4ba
+180348593: mov      rax, [rcx]
+180348596: mov      rdx, [rax+0x1c0]
+18034859d: call     [rax+0x1b8]
+1803485a3: movaps   xmm1, xmm6
+1803485a6: lea      eax, [rbp+0x1]
+1803485a9: subss    xmm1, xmm8
+1803485ae: xorps    xmm2, xmm2
+1803485b1: cvtss2sd xmm2, xmm1
+1803485b5: comisd   xmm2, xmm0
+1803485b9: cmovbe   eax, ebp
+1803485bc: inc      edi
+1803485be: add      esi, eax
+1803485c0: cmp      edi, [rbx+0x40]
+1803485c3: jl       0x180348530                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x150
+1803485c9: xor      r9d, r9d
+1803485cc: mov      r8b, 1
+1803485cf: mov      edx, esi
+1803485d1: mov      rcx, rbx
+1803485d4: call     0x180347890                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int
+1803485d9: mov      [rbx+0x40], 0
+1803485e0: mov      edi, eax
+1803485e2: mov      rcx, [rip+0x1dff8af]                     mem@0x182147e98 val=0x2000894d
+1803485e9: cmp      [rcx+0xe4], 0
+1803485f0: jne      0x1803485fe                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x21e
+1803485f2: call     0x1801bad10
+1803485f7: mov      rcx, [rip+0x1dff89a]                     mem@0x182147e98 val=0x2000894d
+1803485fe: mov      rcx, [rcx+0xb8]
+180348605: mov      r9, [rcx+0x58]
+180348609: test     r9, r9
+18034860c: je       0x18034861c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x23c
+18034860e: mov      r8, [r9+0x28]
+180348612: mov      edx, edi
+180348614: mov      rcx, [r9+0x40]
+180348618: call     [r9+0x18]
+18034861c: mov      rax, [rip+0x1dfa255]                     mem@0x182142878 val=0x20008475
+180348623: movss    xmm6, [rbx+0x58]
+180348628: cmp      [rax+0xe4], 0
+18034862f: jne      0x180348640                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x260
+180348631: mov      rcx, rax
+180348634: call     0x1801bad10
+180348639: mov      rax, [rip+0x1dfa238]                     mem@0x182142878 val=0x20008475
+180348640: mov      rax, [rax+0xb8]
+180348647: addss    xmm6, [rax+0xc]
+18034864c: comiss   xmm6, [rbx+0x5c]
+180348650: movss    [rbx+0x58], xmm6
+180348655: jb       0x1803486dd                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x2fd
+18034865b: subss    xmm6, [rbx+0x5c]
+180348660: movss    [rbx+0x58], xmm6
+180348665: movss    xmm6, [rbx+0x60]
+18034866a: addss    xmm6, [rbx+0x54]
+18034866f: comiss   xmm6, [rip+0x176a55a]                    mem@0x181ab2bd0 val=0x3fb333333f800000
+180348676: movss    [rbx+0x54], xmm6
+18034867b: jb       0x1803486dd                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x2fd
+18034867d: cmp      [rip+0x1f4184e], 0                       mem@0x182289ed2 val=0x186001face280000
+180348684: jne      0x180348699                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x2b9
+180348686: lea      rcx, [rip+0x1df56f3]                     mem@0x18213dd80 val=0x2000808f
+18034868d: call     0x1801baa40
+180348692: mov      [rip+0x1f41839], 1                       mem@0x182289ed2 val=0x186001face280000
+180348699: mov      rcx, [rip+0x1df56e0]                     mem@0x18213dd80 val=0x2000808f
+1803486a0: cmp      [rcx+0xe4], 0
+1803486a7: jne      0x1803486ae                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x2ce
+1803486a9: call     0x1801bad10
+1803486ae: cvtps2pd xmm0, xmm6
+1803486b1: call     0x18024e790
+1803486b6: movss    xmm2, [rbx+0x54]
+1803486bb: xor      r9d, r9d
+1803486be: cvttsd2si edx, xmm0
+1803486c2: xor      r8d, r8d
+1803486c5: mov      rcx, rbx
+1803486c8: movd     xmm1, edx
+1803486cc: cvtdq2ps xmm1, xmm1
+1803486cf: subss    xmm2, xmm1
+1803486d3: movss    [rbx+0x54], xmm2
+1803486d8: call     0x180347890                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int
+1803486dd: mov      rcx, [rip+0x1dfa194]                     mem@0x182142878 val=0x20008475
+1803486e4: cmp      [rcx+0xe4], 0
+1803486eb: jne      0x1803486f9                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x319
+1803486ed: call     0x1801bad10
+1803486f2: mov      rcx, [rip+0x1dfa17f]                     mem@0x182142878 val=0x20008475
+1803486f9: mov      rax, [rcx+0xb8]
+180348700: movss    xmm0, [rax+0x4]
+180348705: comiss   xmm0, [rbx+0x38]
+180348709: jb       0x1803487bd                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x3dd
+18034870f: movss    xmm0, [rbx+0x24]
+180348714: comiss   xmm0, [rbx+0x20]
+180348718: jbe      0x1803487bd                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x3dd
+18034871e: cmp      [rcx+0xe4], 0
+180348725: movss    xmm8, [rbx+0x20]
+18034872b: movss    xmm6, [rbx+0x4c]
+180348730: jne      0x18034873e                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x35e
+180348732: call     0x1801bad10
+180348737: mov      rcx, [rip+0x1dfa13a]                     mem@0x182142878 val=0x20008475
+18034873e: mov      rax, [rcx+0xb8]
+180348745: mulss    xmm6, [rax+0xc]
+18034874a: addss    xmm6, xmm8
+18034874f: comiss   xmm7, xmm6
+180348752: ja       0x180348763                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x383
+180348754: movss    xmm0, [rbx+0x24]
+180348759: comiss   xmm6, xmm0
+18034875c: jbe      0x180348766                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x386
+18034875e: movaps   xmm6, xmm0
+180348761: jmp      0x180348766                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x386
+180348763: movaps   xmm6, xmm7
+180348766: movss    [rbx+0x20], xmm6
+18034876b: mov      rax, [rip+0x1dff726]                     mem@0x182147e98 val=0x2000894d
+180348772: cmp      [rax+0xe4], 0
+180348779: jne      0x18034878a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x3aa
+18034877b: mov      rcx, rax
+18034877e: call     0x1801bad10
+180348783: mov      rax, [rip+0x1dff70e]                     mem@0x182147e98 val=0x2000894d
+18034878a: mov      rax, [rax+0xb8]
+180348791: mov      r8, [rax+0x10]
+180348795: test     r8, r8
+180348798: je       0x1803487b6                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x3d6
+18034879a: mov      rax, [r8+0x28]
+18034879e: mov      r9b, 1
+1803487a1: movss    xmm2, [rbx+0x4c]
+1803487a6: mov      rdx, rbx
+1803487a9: mov      rcx, [r8+0x40]
+1803487ad: mov      [rsp+0x20], rax
+1803487b2: call     [r8+0x18]
+1803487b6: mov      rcx, [rip+0x1dfa0bb]                     mem@0x182142878 val=0x20008475
+1803487bd: movss    xmm0, [rbx+0x18]
+1803487c2: comiss   xmm0, xmm7
+1803487c5: jbe      0x18034886c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x48c
+1803487cb: cmp      [rcx+0xe4], 0
+1803487d2: movaps   xmm6, xmm0
+1803487d5: movss    xmm8, [rbx+0x1c]
+1803487db: movaps   [rsp+0x30], xmm9
+1803487e1: movss    xmm9, [rbx+0x48]
+1803487e7: jne      0x1803487f5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x415
+1803487e9: call     0x1801bad10
+1803487ee: mov      rcx, [rip+0x1dfa083]                     mem@0x182142878 val=0x20008475
+1803487f5: mov      rax, [rcx+0xb8]
+1803487fc: mulss    xmm8, xmm9
+180348801: movaps   xmm9, [rsp+0x30]
+180348807: mulss    xmm8, [rax+0xc]
+18034880d: subss    xmm6, xmm8
+180348812: comiss   xmm7, xmm6
+180348815: ja       0x180348826                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x446
+180348817: movss    xmm0, [rbx+0x1c]
+18034881c: comiss   xmm6, xmm0
+18034881f: jbe      0x180348829                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x449
+180348821: movaps   xmm6, xmm0
+180348824: jmp      0x180348829                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x449
+180348826: movaps   xmm6, xmm7
+180348829: movss    [rbx+0x18], xmm6
+18034882e: mov      rax, [rip+0x1dff663]                     mem@0x182147e98 val=0x2000894d
+180348835: cmp      [rax+0xe4], 0
+18034883c: jne      0x18034884d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x46d
+18034883e: mov      rcx, rax
+180348841: call     0x1801bad10
+180348846: mov      rax, [rip+0x1dff64b]                     mem@0x182147e98 val=0x2000894d
+18034884d: mov      rax, [rax+0xb8]
+180348854: mov      r9, [rax+0x20]
+180348858: test     r9, r9
+18034885b: je       0x18034886c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Tick() -> void +0x48c
+18034885d: mov      r8, [r9+0x28]
+180348861: mov      rdx, rbx
+180348864: mov      rcx, [r9+0x40]
+180348868: call     [r9+0x18]
+18034886c: movaps   xmm8, [rsp+0x40]
+180348872: movaps   xmm6, [rsp+0x60]
+180348877: mov      rdi, [rsp+0x90]
+18034887f: mov      rsi, [rsp+0x88]
+180348887: mov      rbp, [rsp+0x80]
+18034888f: movaps   xmm7, [rsp+0x50]
+180348894: add      rsp, 0x70
+180348898: pop      rbx
+180348899: ret
+
+====================================================================================================
+[41416] 0x1803488a0  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::UpdateHealthRegen() -> void
+1803488a0: cvttss2si eax, [rcx+0x64]
+1803488a5: mov      [rcx+0x58], 0
+1803488ac: movss    xmm1, [rip+0x176a38c]                    mem@0x181ab2c40 val=0x42b4000042700000
+1803488b4: movd     xmm0, eax
+1803488b8: cvtdq2ps xmm0, xmm0
+1803488bb: divss    xmm1, xmm0
+1803488bf: movd     xmm0, eax
+1803488c3: movss    [rcx+0x5c], xmm1
+1803488c8: movss    xmm1, [rcx+0x64]
+1803488cd: cvtdq2ps xmm0, xmm0
+1803488d0: divss    xmm1, xmm0
+1803488d4: movss    [rcx+0x60], xmm1
+1803488d9: ret
+1803488da: int3
+
+====================================================================================================
+[41399] 0x180347f10  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPickup() -> void
+180347f10: push     rdi
+180347f12: sub      rsp, 0x20
+180347f16: mov      rdi, rcx
+180347f19: test     rdx, rdx
+180347f1c: je       0x180347f68                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPickup() -> void +0x58
+180347f1e: cmp      [rdx+0x28], 2
+180347f22: jne      0x180347f62                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPickup() -> void +0x52
+180347f24: mov      [rsp+0x30], rbx
+180347f29: mov      ebx, [rcx+0x14]
+180347f2c: xor      edx, edx
+180347f2e: mov      ecx, 0x28
+180347f33: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+180347f38: movd     xmm1, ebx
+180347f3c: xor      r9d, r9d
+180347f3f: cvtdq2ps xmm1, xmm1
+180347f42: xor      r8d, r8d
+180347f45: mov      rcx, rdi
+180347f48: mulss    xmm1, [rip+0x176afdc]                    mem@0x181ab2f2c val=0x3f7d70a43ea8f5c3
+180347f50: mulss    xmm0, xmm1
+180347f54: cvttss2si edx, xmm0
+180347f58: call     0x180347890                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int
+180347f5d: mov      rbx, [rsp+0x30]
+180347f62: add      rsp, 0x20
+180347f66: pop      rdi
+180347f67: ret
+180347f68: call     0x1801bac80
+180347f6d: int3
+180347f6e: int3
+180347f6f: int3
+180347f70: push     rbx
+180347f72: sub      rsp, 0x70
+180347f76: cmp      [rip+0x1f423b7], 0                       mem@0x18228a334 val=0x351a00003470
+180347f7d: mov      rbx, rcx
+180347f80: movaps   [rsp+0x50], xmm7
+180347f85: movaps   xmm7, xmm1
+180347f88: jne      0x180347fb5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x45
+180347f8a: lea      rcx, [rip+0x1e28437]                     mem@0x1821703c8 val=0x200069bd
+180347f91: call     0x1801baa40
+180347f96: lea      rcx, [rip+0x1dfa71b]                     mem@0x1821426b8 val=0x20008467
+180347f9d: call     0x1801baa40
+180347fa2: lea      rcx, [rip+0x1e2a97f]                     mem@0x182172928 val=0xa00054fd
+180347fa9: call     0x1801baa40
+180347fae: mov      [rip+0x1f4237f], 1                       mem@0x18228a334 val=0x351a00003470
+180347fb5: mov      rdx, [rip+0x1dfa6fc]                     mem@0x1821426b8 val=0x20008467
+180347fbc: movaps   [rsp+0x60], xmm6
+180347fc1: movaps   [rsp+0x40], xmm8
+180347fc7: mov      rax, [rdx+0xb8]
+180347fce: mov      rcx, [rax+0x8]
+180347fd2: test     rcx, rcx
+180347fd5: je       0x18034814b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1db
+180347fdb: cmp      [rcx+0x40], 1
+180347fdf: jne      0x180347ffb                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x8b
+180347fe1: mov      rax, [rcx+0x28]
+180347fe5: test     rax, rax
+180347fe8: je       0x18034814b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1db
+180347fee: cmp      [rax+0x9c], 0
+180347ff5: jne      0x180348135                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1c5
+180347ffb: movss    xmm6, [rbx+0x30]
+180348000: xor      edx, edx
+180348002: mov      ecx, 0x1a
+180348007: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+18034800c: movaps   xmm8, xmm0
+180348010: xor      edx, edx
+180348012: addss    xmm8, xmm6
+180348017: mov      ecx, 0x1a
+18034801c: movss    xmm6, [rbx+0x34]
+180348021: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+180348026: comiss   xmm8, xmm7
+18034802a: ja       0x180348135                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1c5
+180348030: mov      [rsp+0x80], rdi
+180348038: subss    xmm7, xmm8
+18034803d: mov      edi, 0xa
+180348042: addss    xmm0, xmm6
+180348046: xor      edx, edx
+180348048: mov      ecx, 0x1b
+18034804d: divss    xmm7, xmm0
+180348051: mulss    xmm7, [rip+0x176aee3]                    mem@0x181ab2f3c val=0xc2b40000c2a00000
+180348059: cvttss2si eax, xmm7
+18034805d: sub      edi, eax
+18034805f: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+180348064: movd     xmm1, edi
+180348068: cvtdq2ps xmm1, xmm1
+18034806b: mulss    xmm0, xmm1
+18034806f: cvttss2si eax, xmm0
+180348073: sub      edi, eax
+180348075: mov      eax, [rbx+0x10]
+180348078: sub      eax, edi
+18034807a: test     eax, eax
+18034807c: jg       0x180348083                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x113
+18034807e: mov      edi, [rbx+0x10]
+180348081: dec      edi
+180348083: cmp      [rip+0x1f41d73], 0                       mem@0x182289dfd val=0xbb00001050000000
+18034808a: jne      0x18034809f                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x12f
+18034808c: lea      rcx, [rip+0x1e1d4e5]                     mem@0x182165578 val=0x2000a4f9
+180348093: call     0x1801baa40
+180348098: mov      [rip+0x1f41d5e], 1                       mem@0x182289dfd val=0xbb00001050000000
+18034809f: cmp      [rbx+0x10], 0
+1803480a3: jle      0x180348110                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1a0
+1803480a5: movss    xmm0, [rbx+0x68]
+1803480aa: comiss   xmm0, [rip+0x176aaef]                    mem@0x181ab2ba0 val=0x3e3851ec3dcccccd
+1803480b1: ja       0x180348110                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1a0
+1803480b3: mov      rcx, [rip+0x1e2a86e]                     mem@0x182172928 val=0xa00054fd
+1803480ba: mov      rax, [rip+0x1e1d4b7]                     mem@0x182165578 val=0x2000a4f9
+1803480c1: lea      r8, [rsp+0x30]
+1803480c6: mov      [rsp+0x28], 0
+1803480cf: xor      r9d, r9d
+1803480d2: xorps    xmm1, xmm1
+1803480d5: mov      [rsp+0x20], rcx
+1803480da: mov      rax, [rax+0xb8]
+1803480e1: movsd    xmm0, [rax+0x18]
+1803480e6: mov      eax, [rax+0x20]
+1803480e9: movsd    [rsp+0x30], xmm0
+1803480ef: movd     xmm0, edi
+1803480f3: cvtdq2ps xmm0, xmm0
+1803480f6: mov      [rsp+0x38], eax
+1803480fa: call     0x18035dc20                              -> Assets.Scripts.Game.Combat.DamageUtility::GetPlayerDamage() -> Assets.Scripts.Actors.DamageContainer
+1803480ff: xor      r9d, r9d
+180348102: xor      r8d, r8d
+180348105: mov      rdx, rax
+180348108: mov      rcx, rbx
+18034810b: call     0x180347320                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Damage() -> void
+180348110: mov      rax, [rip+0x1e282b1]                     mem@0x1821703c8 val=0x200069bd
+180348117: mov      rdi, [rsp+0x80]
+18034811f: mov      rcx, [rax+0xb8]
+180348126: mov      rcx, [rcx]
+180348129: test     rcx, rcx
+18034812c: je       0x18034814b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1db
+18034812e: xor      edx, edx
+180348130: call     0x18029f5d0                              -> .EffectManager::PlayerLandHard() -> void
+180348135: movaps   xmm8, [rsp+0x40]
+18034813b: movaps   xmm6, [rsp+0x60]
+180348140: movaps   xmm7, [rsp+0x50]
+180348145: add      rsp, 0x70
+180348149: pop      rbx
+18034814a: ret
+18034814b: call     0x1801bac80
+180348150: int3
+
+====================================================================================================
+[41400] 0x180348160  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void
+180348160: mov      [rsp+0x8], rbx
+180348165: mov      [rsp+0x10], rsi
+18034816a: push     rdi
+18034816b: sub      rsp, 0x20
+18034816f: cmp      [rip+0x1f421bd], 0                       mem@0x18228a333 val=0x351a0000347001
+180348176: mov      ebx, edx
+180348178: mov      rdi, rcx
+18034817b: jne      0x18034819c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void +0x3c
+18034817d: lea      rcx, [rip+0x1e2dc34]                     mem@0x182175db8 val=0x20007021
+180348184: call     0x1801baa40
+180348189: lea      rcx, [rip+0x1dfc748]                     mem@0x1821448d8 val=0x20008661
+180348190: call     0x1801baa40
+180348195: mov      [rip+0x1f42197], 1                       mem@0x18228a333 val=0x351a0000347001
+18034819c: mov      rax, [rip+0x1e2dc15]                     mem@0x182175db8 val=0x20007021
+1803481a3: mov      rcx, [rip+0x1dfc72e]                     mem@0x1821448d8 val=0x20008661
+1803481aa: mov      r8, [rax+0xb8]
+1803481b1: cmp      [rcx+0xe4], 0
+1803481b8: mov      rsi, [r8]
+1803481bb: jne      0x1803481c2                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void +0x62
+1803481bd: call     0x1801bad10
+1803481c2: xor      r8d, r8d
+1803481c5: xor      edx, edx
+1803481c7: mov      rcx, rsi
+1803481ca: call     0x181761d80                              -> UnityEngine.Object::op_Equality() -> bool
+1803481cf: test     al, al
+1803481d1: jne      0x18034820c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void +0xac
+1803481d3: test     ebx, 0xfffffffd
+1803481d9: je       0x180348202                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void +0xa2
+1803481db: cmp      ebx, 0x2f
+1803481de: je       0x180348202                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void +0xa2
+1803481e0: cmp      ebx, 1
+1803481e3: jne      0x18034820c                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnStatUpdate() -> void +0xac
+1803481e5: xor      r8d, r8d
+1803481e8: xorps    xmm1, xmm1
+1803481eb: mov      rcx, rdi
+1803481ee: mov      rbx, [rsp+0x30]
+1803481f3: mov      rsi, [rsp+0x38]
+1803481f8: add      rsp, 0x20
+1803481fc: pop      rdi
+1803481fd: jmp      0x180348af0                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::UpdateRegenValues() -> void
+180348202: xor      edx, edx
+180348204: mov      rcx, rdi
+180348207: call     0x1803488e0                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::UpdateMaxValues() -> void
+18034820c: mov      rbx, [rsp+0x30]
+180348211: mov      rsi, [rsp+0x38]
+180348216: add      rsp, 0x20
+18034821a: pop      rdi
+18034821b: ret
+18034821c: int3
+
+====================================================================================================
+[41407] 0x180346c10  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool
+180346c10: mov      [rsp+0x10], rbx
+180346c15: mov      [rsp+0x18], rbp
+180346c1a: push     rdi
+180346c1b: sub      rsp, 0x80
+180346c22: cmp      [rip+0x1f4370e], 0                       mem@0x18228a337 val=0xfae28c0000351a00
+180346c29: movzx    ebp, r8b
+180346c2d: mov      rbx, rdx
+180346c30: mov      rdi, rcx
+180346c33: jne      0x180346cc4                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0xb4
+180346c39: lea      rcx, [rip+0x1e29b08]                     mem@0x182170748 val=0xc00275f3
+180346c40: call     0x1801baa40
+180346c45: lea      rcx, [rip+0x1e2977c]                     mem@0x1821703c8 val=0x200069bd
+180346c4c: call     0x1801baa40
+180346c51: lea      rcx, [rip+0x1df0610]                     mem@0x182137268 val=0x20007a85
+180346c58: call     0x1801baa40
+180346c5d: lea      rcx, [rip+0x1dfb9e4]                     mem@0x182142648 val=0x20008465
+180346c64: call     0x1801baa40
+180346c69: lea      rcx, [rip+0x1dfba48]                     mem@0x1821426b8 val=0x20008467
+180346c70: call     0x1801baa40
+180346c75: lea      rcx, [rip+0x1dfbbfc]                     mem@0x182142878 val=0x20008475
+180346c7c: call     0x1801baa40
+180346c81: lea      rcx, [rip+0x1dfdc50]                     mem@0x1821448d8 val=0x20008661
+180346c88: call     0x1801baa40
+180346c8d: lea      rcx, [rip+0x1e01204]                     mem@0x182147e98 val=0x2000894d
+180346c94: call     0x1801baa40
+180346c99: lea      rcx, [rip+0x1e0f110]                     mem@0x182155db0 val=0x2000504d
+180346ca0: call     0x1801baa40
+180346ca5: lea      rcx, [rip+0x1e0ffb4]                     mem@0x182156c60 val=0x200096b7
+180346cac: call     0x1801baa40
+180346cb1: lea      rcx, [rip+0x1e18068]                     mem@0x18215ed20 val=0xa0000f91
+180346cb8: call     0x1801baa40
+180346cbd: mov      [rip+0x1f43673], 1                       mem@0x18228a337 val=0xfae28c0000351a00
+180346cc4: mov      rax, [rip+0x1dfb9ed]                     mem@0x1821426b8 val=0x20008467
+180346ccb: mov      [rsp+0x90], rsi
+180346cd3: movaps   [rsp+0x70], xmm6
+180346cd8: movaps   [rsp+0x60], xmm7
+180346cdd: mov      rcx, [rax+0xb8]
+180346ce4: movaps   [rsp+0x50], xmm8
+180346cea: mov      rax, [rcx+0x8]
+180346cee: test     rax, rax
+180346cf1: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346cf7: mov      rax, [rax+0x50]
+180346cfb: test     rax, rax
+180346cfe: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346d04: mov      rcx, [rip+0x1dfdbcd]                     mem@0x1821448d8 val=0x20008661
+180346d0b: mov      rsi, [rax+0x28]
+180346d0f: cmp      [rcx+0xe4], 0
+180346d16: jne      0x180346d1d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x10d
+180346d18: call     0x1801bad10
+180346d1d: xor      r8d, r8d
+180346d20: xor      edx, edx
+180346d22: mov      rcx, rsi
+180346d25: call     0x181761f10                              -> UnityEngine.Object::op_Inequality() -> bool
+180346d2a: test     al, al
+180346d2c: je       0x180346f6a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x35a
+180346d32: mov      rdx, [rip+0x1dfb97f]                     mem@0x1821426b8 val=0x20008467
+180346d39: mov      rax, [rdx+0xb8]
+180346d40: mov      rcx, [rax+0x8]
+180346d44: test     rcx, rcx
+180346d47: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346d4d: mov      rax, [rcx+0x50]
+180346d51: test     rax, rax
+180346d54: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346d5a: mov      rax, [rax+0x28]
+180346d5e: test     rax, rax
+180346d61: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346d67: cmp      [rax+0x60], 0
+180346d6b: je       0x180346f6a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x35a
+180346d71: mov      rax, [rip+0x1e29650]                     mem@0x1821703c8 val=0x200069bd
+180346d78: mov      rcx, [rax+0xb8]
+180346d7f: mov      rdi, [rcx]
+180346d82: mov      rcx, [rip+0x1dfb8bf]                     mem@0x182142648 val=0x20008465
+180346d89: cmp      [rcx+0xe4], 0
+180346d90: jne      0x180346da5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x195
+180346d92: call     0x1801bad10
+180346d97: mov      rcx, [rip+0x1dfb8aa]                     mem@0x182142648 val=0x20008465
+180346d9e: mov      rdx, [rip+0x1dfb913]                     mem@0x1821426b8 val=0x20008467
+180346da5: mov      rax, [rdx+0xb8]
+180346dac: mov      r8, [rax+0x8]
+180346db0: test     r8, r8
+180346db3: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346db9: mov      rax, [rcx+0xb8]
+180346dc0: xor      edx, edx
+180346dc2: mov      rcx, r8
+180346dc5: movups   xmm6, [rax]
+180346dc8: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180346dcd: test     rax, rax
+180346dd0: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346dd6: xor      r8d, r8d
+180346dd9: lea      rcx, [rsp+0x40]
+180346dde: mov      rdx, rax
+180346de1: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180346de6: test     rdi, rdi
+180346de9: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346def: movsd    xmm0, [rax]
+180346df3: lea      r9, [rsp+0x30]
+180346df8: mov      eax, [rax+0x8]
+180346dfb: lea      r8, [rsp+0x40]
+180346e00: mov      rdx, [rip+0x1e17f19]                     mem@0x18215ed20 val=0xa0000f91
+180346e07: mov      rcx, rdi
+180346e0a: mov      [rsp+0x28], 0
+180346e13: movsd    [rsp+0x30], xmm0
+180346e19: mov      [rsp+0x38], eax
+180346e1d: movdqa   [rsp+0x40], xmm6
+180346e23: mov      [rsp+0x20], 0x16
+180346e2b: call     0x18029f6f0                              -> .EffectManager::PopupText() -> void
+180346e30: mov      rax, [rip+0x1dfb881]                     mem@0x1821426b8 val=0x20008467
+180346e37: mov      rcx, [rax+0xb8]
+180346e3e: mov      rcx, [rcx+0x8]
+180346e42: test     rcx, rcx
+180346e45: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346e4b: xor      edx, edx
+180346e4d: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180346e52: test     rax, rax
+180346e55: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346e5b: xor      r8d, r8d
+180346e5e: lea      rcx, [rsp+0x40]
+180346e63: mov      rdx, rax
+180346e66: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180346e6b: test     rbx, rbx
+180346e6e: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346e74: mov      rcx, [rip+0x1dfda5d]                     mem@0x1821448d8 val=0x20008661
+180346e7b: movss    xmm6, [rax]
+180346e7f: movss    xmm7, [rax+0x4]
+180346e84: movss    xmm8, [rax+0x8]
+180346e8a: cmp      [rcx+0xe4], 0
+180346e91: subss    xmm6, [rbx+0x10]
+180346e96: subss    xmm7, [rbx+0x14]
+180346e9b: subss    xmm8, [rbx+0x18]
+180346ea1: mov      rdi, [rbx+0x28]
+180346ea5: jne      0x180346eac                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x29c
+180346ea7: call     0x1801bad10
+180346eac: xor      r8d, r8d
+180346eaf: xor      edx, edx
+180346eb1: mov      rcx, rdi
+180346eb4: call     0x181761f10                              -> UnityEngine.Object::op_Inequality() -> bool
+180346eb9: test     al, al
+180346ebb: je       0x180346ee6                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x2d6
+180346ebd: mov      rdx, [rbx+0x28]
+180346ec1: test     rdx, rdx
+180346ec4: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346eca: xor      r8d, r8d
+180346ecd: lea      rcx, [rsp+0x40]
+180346ed2: call     0x180306fa0                              -> Assets.Scripts.Actors.Enemies.Enemy::GetFeetPosition() -> UnityEngine.Vector3 | Assets.Scripts.Actors.Enemies.Enemy::GetBottomPosition() -> UnityEngine.Vector3
+180346ed7: movss    xmm6, [rax]
+180346edb: movss    xmm7, [rax+0x4]
+180346ee0: movss    xmm8, [rax+0x8]
+180346ee6: mov      rax, [rip+0x1dfb7cb]                     mem@0x1821426b8 val=0x20008467
+180346eed: mov      rcx, [rax+0xb8]
+180346ef4: mov      rax, [rcx+0x8]
+180346ef8: test     rax, rax
+180346efb: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346f01: mov      rax, [rax+0x50]
+180346f05: test     rax, rax
+180346f08: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346f0e: mov      rcx, [rax+0x28]
+180346f12: test     rcx, rcx
+180346f15: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346f1b: xor      r8d, r8d
+180346f1e: movss    [rsp+0x30], xmm6
+180346f24: lea      rdx, [rsp+0x30]
+180346f29: movss    [rsp+0x34], xmm7
+180346f2f: movss    [rsp+0x38], xmm8
+180346f36: call     0x1803597d0                              -> Assets.Scripts.Game.Combat.ConstantAttacks.AegisAttack::UseShield() -> void
+180346f3b: mov      al, 1
+180346f3d: movaps   xmm8, [rsp+0x50]
+180346f43: lea      r11, [rsp+0x80]
+180346f4b: mov      rbx, [r11+0x18]
+180346f4f: mov      rbp, [r11+0x20]
+180346f53: movaps   xmm7, [rsp+0x60]
+180346f58: movaps   xmm6, [rsp+0x70]
+180346f5d: mov      rsi, [rsp+0x90]
+180346f65: mov      rsp, r11
+180346f68: pop      rdi
+180346f69: ret
+180346f6a: test     rbx, rbx
+180346f6d: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346f73: mov      rcx, [rbx+0x28]
+180346f77: xor      edx, edx
+180346f79: call     0x18035da40                              -> Assets.Scripts.Game.Combat.DamageUtility::CheckEvade() -> bool
+180346f7e: test     al, al
+180346f80: jne      0x18034720a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x5fa
+180346f86: mov      rax, [rip+0x1dfb72b]                     mem@0x1821426b8 val=0x20008467
+180346f8d: mov      rcx, [rax+0xb8]
+180346f94: mov      rax, [rcx+0x8]
+180346f98: test     rax, rax
+180346f9b: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346fa1: mov      rax, [rax+0x78]
+180346fa5: test     rax, rax
+180346fa8: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346fae: mov      rsi, [rax+0x38]
+180346fb2: test     rsi, rsi
+180346fb5: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346fbb: cmp      [rip+0x1f433da], 0                       mem@0x18228a39c val=0x38b001facf08
+180346fc2: jne      0x180346fd7                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x3c7
+180346fc4: lea      rcx, [rip+0x1e2b555]                     mem@0x182172520 val=0xc0027677
+180346fcb: call     0x1801baa40
+180346fd0: mov      [rip+0x1f433c5], 1                       mem@0x18228a39c val=0x38b001facf08
+180346fd7: mov      rcx, [rsi+0x10]
+180346fdb: test     rcx, rcx
+180346fde: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180346fe4: mov      r8, [rip+0x1e2b535]                      mem@0x182172520 val=0xc0027677
+180346feb: mov      edx, 4
+180346ff0: call     0x180700ea0                              -> .UnitySafeFindHandle::get_IsInvalid() -> bool +0x5bbf0
+180346ff5: test     al, al
+180346ff7: jne      0x180346f3b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x32b
+180346ffd: xorps    xmm6, xmm6
+180347000: test     bpl, bpl
+180347003: jne      0x180347013                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x403
+180347005: movss    xmm0, [rdi+0x20]
+18034700a: comiss   xmm0, xmm6
+18034700d: ja       0x1803471b7                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x5a7
+180347013: movd     xmm0, [rdi+0x10]
+180347018: cvtdq2ps xmm0, xmm0
+18034701b: addss    xmm0, [rdi+0x18]
+180347020: subss    xmm0, [rbx+0x1c]
+180347025: comiss   xmm6, xmm0
+180347028: jb       0x1803471b7                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x5a7
+18034702e: mov      rax, [rip+0x1dfb683]                     mem@0x1821426b8 val=0x20008467
+180347035: mov      rcx, [rax+0xb8]
+18034703c: mov      rax, [rcx+0x8]
+180347040: test     rax, rax
+180347043: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180347049: mov      rax, [rax+0x78]
+18034704d: test     rax, rax
+180347050: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180347056: mov      rcx, [rax+0x20]
+18034705a: test     rcx, rcx
+18034705d: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180347063: mov      rcx, [rcx+0x10]
+180347067: test     rcx, rcx
+18034706a: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+180347070: mov      r8, [rip+0x1e296d1]                      mem@0x182170748 val=0xc00275f3
+180347077: mov      edx, 0x19
+18034707c: call     0x180700ea0                              -> .UnitySafeFindHandle::get_IsInvalid() -> bool +0x5bbf0
+180347081: test     al, al
+180347083: je       0x1803471b7                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x5a7
+180347089: mov      rax, [rip+0x1dfb628]                     mem@0x1821426b8 val=0x20008467
+180347090: mov      rcx, [rax+0xb8]
+180347097: mov      rax, [rcx+0x8]
+18034709b: test     rax, rax
+18034709e: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+1803470a4: mov      rcx, [rax+0x78]
+1803470a8: test     rcx, rcx
+1803470ab: je       0x18034721d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x60d
+1803470b1: mov      rax, [rip+0x1dfb7c0]                     mem@0x182142878 val=0x20008475
+1803470b8: mov      rdi, [rcx+0x38]
+1803470bc: cmp      [rax+0xe4], 0
+1803470c3: jne      0x1803470d4                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x4c4
+1803470c5: mov      rcx, rax
+1803470c8: call     0x1801bad10
+1803470cd: mov      rax, [rip+0x1dfb7a4]                     mem@0x182142878 val=0x20008475
+1803470d4: mov      rax, [rax+0xb8]
+1803470db: movss    xmm7, [rax+0x4]
+1803470e0: mov      rax, [rip+0x1df0181]                     mem@0x182137268 val=0x20007a85
+1803470e7: cmp      [rax+0xe4], 0
+1803470ee: jne      0x1803470ff                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::CheckStopDamage() -> bool +0x4ef
+1803470f0: mov      rcx, rax
+1803470f3: call     0x1801bad10
+1803470f8: mov      rax, [rip+0x1df0169]                     mem@0x182137268 val=0x20007a85
+
+====================================================================================================
+[41409] 0x1803475d0  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void
+1803475d0: mov      [rsp+0x18], rbx
+1803475d5: push     rbp
+1803475d6: sub      rsp, 0x60
+1803475da: cmp      [rip+0x1f42d57], 0                       mem@0x18228a338 val=0x1fae28c0000351a
+1803475e1: mov      rbx, rdx
+1803475e4: mov      rbp, rcx
+1803475e7: jne      0x180347638                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x68
+1803475e9: lea      rcx, [rip+0x1e29158]                     mem@0x182170748 val=0xc00275f3
+1803475f0: call     0x1801baa40
+1803475f5: lea      rcx, [rip+0x1e28dcc]                     mem@0x1821703c8 val=0x200069bd
+1803475fc: call     0x1801baa40
+180347601: lea      rcx, [rip+0x1dfb040]                     mem@0x182142648 val=0x20008465
+180347608: call     0x1801baa40
+18034760d: lea      rcx, [rip+0x1dfb0a4]                     mem@0x1821426b8 val=0x20008467
+180347614: call     0x1801baa40
+180347619: lea      rcx, [rip+0x1e00878]                     mem@0x182147e98 val=0x2000894d
+180347620: call     0x1801baa40
+180347625: lea      rcx, [rip+0x1df2e9c]                     mem@0x18213a4c8 val=0xa0001acb
+18034762c: call     0x1801baa40
+180347631: mov      [rip+0x1f42d00], 1                       mem@0x18228a338 val=0x1fae28c0000351a
+180347638: mov      rax, [rip+0x1dfb079]                     mem@0x1821426b8 val=0x20008467
+18034763f: mov      [rsp+0x70], rsi
+180347644: mov      [rsp+0x78], rdi
+180347649: movaps   [rsp+0x50], xmm6
+18034764e: mov      rcx, [rax+0xb8]
+180347655: mov      rax, [rcx+0x8]
+180347659: test     rax, rax
+18034765c: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+180347662: mov      rax, [rax+0x78]
+180347666: test     rax, rax
+180347669: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+18034766f: mov      rcx, [rax+0x20]
+180347673: test     rcx, rcx
+180347676: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+18034767c: mov      rcx, [rcx+0x10]
+180347680: test     rcx, rcx
+180347683: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+180347689: mov      r8, [rip+0x1e290b8]                      mem@0x182170748 val=0xc00275f3
+180347690: mov      edx, 8
+180347695: call     0x180700ea0                              -> .UnitySafeFindHandle::get_IsInvalid() -> bool +0x5bbf0
+18034769a: movzx    edi, al
+18034769d: test     al, al
+18034769f: mov      rax, [rip+0x1dfafa2]                     mem@0x182142648 val=0x20008465
+1803476a6: je       0x1803476d0                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x100
+1803476a8: cmp      [rax+0xe4], 0
+1803476af: jne      0x1803476c0                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0xf0
+1803476b1: mov      rcx, rax
+1803476b4: call     0x1801bad10
+1803476b9: mov      rax, [rip+0x1dfaf88]                     mem@0x182142648 val=0x20008465
+1803476c0: mov      rax, [rax+0xb8]
+1803476c7: movups   xmm6, [rax+0x128]
+1803476ce: jmp      0x1803476f6                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x126
+1803476d0: cmp      [rax+0xe4], 0
+1803476d7: jne      0x1803476e8                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x118
+1803476d9: mov      rcx, rax
+1803476dc: call     0x1801bad10
+1803476e1: mov      rax, [rip+0x1dfaf60]                     mem@0x182142648 val=0x20008465
+1803476e8: mov      rax, [rax+0xb8]
+1803476ef: movups   xmm6, [rax+0x118]
+1803476f6: mov      rax, [rip+0x1dfafbb]                     mem@0x1821426b8 val=0x20008467
+1803476fd: mov      rcx, [rax+0xb8]
+180347704: mov      rcx, [rcx+0x8]
+180347708: test     rcx, rcx
+18034770b: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+180347711: mov      rax, [rip+0x1e28cb0]                     mem@0x1821703c8 val=0x200069bd
+180347718: mov      rdx, [rax+0xb8]
+18034771f: mov      rsi, [rdx]
+180347722: xor      edx, edx
+180347724: call     0x181757580                              -> UnityEngine.Component::get_transform() -> UnityEngine.Transform
+180347729: test     rax, rax
+18034772c: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+180347732: xor      r8d, r8d
+180347735: lea      rcx, [rsp+0x40]
+18034773a: mov      rdx, rax
+18034773d: call     0x18176eff0                              -> UnityEngine.Transform::get_position() -> UnityEngine.Vector3
+180347742: test     rsi, rsi
+180347745: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+18034774b: movsd    xmm0, [rax]
+18034774f: lea      r9, [rsp+0x30]
+180347754: mov      eax, [rax+0x8]
+180347757: lea      r8, [rsp+0x40]
+18034775c: mov      rdx, [rip+0x1df2d65]                     mem@0x18213a4c8 val=0xa0001acb
+180347763: mov      rcx, rsi
+180347766: mov      [rsp+0x28], 0
+18034776f: movsd    [rsp+0x30], xmm0
+180347775: mov      [rsp+0x38], eax
+180347779: movdqa   [rsp+0x40], xmm6
+18034777f: mov      [rsp+0x20], 0x16
+180347787: call     0x18029f6f0                              -> .EffectManager::PopupText() -> void
+18034778c: xor      r8d, r8d
+18034778f: mov      rdx, rbx
+180347792: mov      rcx, rbp
+180347795: call     0x180348290                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Retaliate() -> void
+18034779a: mov      rax, [rip+0x1dfaf17]                     mem@0x1821426b8 val=0x20008467
+1803477a1: mov      rcx, [rax+0xb8]
+1803477a8: mov      rcx, [rcx+0x8]
+1803477ac: test     rcx, rcx
+1803477af: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+1803477b1: mov      rcx, [rcx+0x58]
+1803477b5: test     rcx, rcx
+1803477b8: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+1803477ba: xor      r8d, r8d
+1803477bd: movzx    edx, dil
+1803477c1: call     0x1802a5c60                              -> .PlayerSfxs::Evade() -> void
+1803477c6: mov      rax, [rip+0x1e006cb]                     mem@0x182147e98 val=0x2000894d
+1803477cd: cmp      [rax+0xe4], 0
+1803477d4: jne      0x1803477e5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x215
+1803477d6: mov      rcx, rax
+1803477d9: call     0x1801bad10
+1803477de: mov      rax, [rip+0x1e006b3]                     mem@0x182147e98 val=0x2000894d
+1803477e5: mov      rax, [rax+0xb8]
+1803477ec: mov      r9, [rax+0x38]
+1803477f0: test     r9, r9
+1803477f3: je       0x18034780a                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x23a
+1803477f5: test     rbx, rbx
+1803477f8: je       0x180347827                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Evade() -> void +0x257
+1803477fa: mov      r8, [r9+0x28]
+1803477fe: mov      rdx, [rbx+0x28]
+180347802: mov      rcx, [r9+0x40]
+180347806: call     [r9+0x18]
+18034780a: movaps   xmm6, [rsp+0x50]
+18034780f: mov      rdi, [rsp+0x78]
+180347814: mov      rsi, [rsp+0x70]
+180347819: mov      rbx, [rsp+0x80]
+180347821: add      rsp, 0x60
+180347825: pop      rbp
+180347826: ret
+180347827: call     0x1801bac80
+18034782c: int3
+
+====================================================================================================
+[41402] 0x180347f70  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void
+180347f70: push     rbx
+180347f72: sub      rsp, 0x70
+180347f76: cmp      [rip+0x1f423b7], 0                       mem@0x18228a334 val=0x351a00003470
+180347f7d: mov      rbx, rcx
+180347f80: movaps   [rsp+0x50], xmm7
+180347f85: movaps   xmm7, xmm1
+180347f88: jne      0x180347fb5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x45
+180347f8a: lea      rcx, [rip+0x1e28437]                     mem@0x1821703c8 val=0x200069bd
+180347f91: call     0x1801baa40
+180347f96: lea      rcx, [rip+0x1dfa71b]                     mem@0x1821426b8 val=0x20008467
+180347f9d: call     0x1801baa40
+180347fa2: lea      rcx, [rip+0x1e2a97f]                     mem@0x182172928 val=0xa00054fd
+180347fa9: call     0x1801baa40
+180347fae: mov      [rip+0x1f4237f], 1                       mem@0x18228a334 val=0x351a00003470
+180347fb5: mov      rdx, [rip+0x1dfa6fc]                     mem@0x1821426b8 val=0x20008467
+180347fbc: movaps   [rsp+0x60], xmm6
+180347fc1: movaps   [rsp+0x40], xmm8
+180347fc7: mov      rax, [rdx+0xb8]
+180347fce: mov      rcx, [rax+0x8]
+180347fd2: test     rcx, rcx
+180347fd5: je       0x18034814b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1db
+180347fdb: cmp      [rcx+0x40], 1
+180347fdf: jne      0x180347ffb                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x8b
+180347fe1: mov      rax, [rcx+0x28]
+180347fe5: test     rax, rax
+180347fe8: je       0x18034814b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1db
+180347fee: cmp      [rax+0x9c], 0
+180347ff5: jne      0x180348135                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1c5
+180347ffb: movss    xmm6, [rbx+0x30]
+180348000: xor      edx, edx
+180348002: mov      ecx, 0x1a
+180348007: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+18034800c: movaps   xmm8, xmm0
+180348010: xor      edx, edx
+180348012: addss    xmm8, xmm6
+180348017: mov      ecx, 0x1a
+18034801c: movss    xmm6, [rbx+0x34]
+180348021: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+180348026: comiss   xmm8, xmm7
+18034802a: ja       0x180348135                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1c5
+180348030: mov      [rsp+0x80], rdi
+180348038: subss    xmm7, xmm8
+18034803d: mov      edi, 0xa
+180348042: addss    xmm0, xmm6
+180348046: xor      edx, edx
+180348048: mov      ecx, 0x1b
+18034804d: divss    xmm7, xmm0
+180348051: mulss    xmm7, [rip+0x176aee3]                    mem@0x181ab2f3c val=0xc2b40000c2a00000
+180348059: cvttss2si eax, xmm7
+18034805d: sub      edi, eax
+18034805f: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+180348064: movd     xmm1, edi
+180348068: cvtdq2ps xmm1, xmm1
+18034806b: mulss    xmm0, xmm1
+18034806f: cvttss2si eax, xmm0
+180348073: sub      edi, eax
+180348075: mov      eax, [rbx+0x10]
+180348078: sub      eax, edi
+18034807a: test     eax, eax
+18034807c: jg       0x180348083                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x113
+18034807e: mov      edi, [rbx+0x10]
+180348081: dec      edi
+180348083: cmp      [rip+0x1f41d73], 0                       mem@0x182289dfd val=0xbb00001050000000
+18034808a: jne      0x18034809f                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x12f
+18034808c: lea      rcx, [rip+0x1e1d4e5]                     mem@0x182165578 val=0x2000a4f9
+180348093: call     0x1801baa40
+180348098: mov      [rip+0x1f41d5e], 1                       mem@0x182289dfd val=0xbb00001050000000
+18034809f: cmp      [rbx+0x10], 0
+1803480a3: jle      0x180348110                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1a0
+1803480a5: movss    xmm0, [rbx+0x68]
+1803480aa: comiss   xmm0, [rip+0x176aaef]                    mem@0x181ab2ba0 val=0x3e3851ec3dcccccd
+1803480b1: ja       0x180348110                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1a0
+1803480b3: mov      rcx, [rip+0x1e2a86e]                     mem@0x182172928 val=0xa00054fd
+1803480ba: mov      rax, [rip+0x1e1d4b7]                     mem@0x182165578 val=0x2000a4f9
+1803480c1: lea      r8, [rsp+0x30]
+1803480c6: mov      [rsp+0x28], 0
+1803480cf: xor      r9d, r9d
+1803480d2: xorps    xmm1, xmm1
+1803480d5: mov      [rsp+0x20], rcx
+1803480da: mov      rax, [rax+0xb8]
+1803480e1: movsd    xmm0, [rax+0x18]
+1803480e6: mov      eax, [rax+0x20]
+1803480e9: movsd    [rsp+0x30], xmm0
+1803480ef: movd     xmm0, edi
+1803480f3: cvtdq2ps xmm0, xmm0
+1803480f6: mov      [rsp+0x38], eax
+1803480fa: call     0x18035dc20                              -> Assets.Scripts.Game.Combat.DamageUtility::GetPlayerDamage() -> Assets.Scripts.Actors.DamageContainer
+1803480ff: xor      r9d, r9d
+180348102: xor      r8d, r8d
+180348105: mov      rdx, rax
+180348108: mov      rcx, rbx
+18034810b: call     0x180347320                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Damage() -> void
+180348110: mov      rax, [rip+0x1e282b1]                     mem@0x1821703c8 val=0x200069bd
+180348117: mov      rdi, [rsp+0x80]
+18034811f: mov      rcx, [rax+0xb8]
+180348126: mov      rcx, [rcx]
+180348129: test     rcx, rcx
+18034812c: je       0x18034814b                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::OnPlayerLanded() -> void +0x1db
+18034812e: xor      edx, edx
+180348130: call     0x18029f5d0                              -> .EffectManager::PlayerLandHard() -> void
+180348135: movaps   xmm8, [rsp+0x40]
+18034813b: movaps   xmm6, [rsp+0x60]
+180348140: movaps   xmm7, [rsp+0x50]
+180348145: add      rsp, 0x70
+180348149: pop      rbx
+18034814a: ret
+18034814b: call     0x1801bac80
+180348150: int3
+
+====================================================================================================
+[41408] 0x180348b70  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::WillDamageKill() -> bool
+180348b70: sub      rsp, 0x28
+180348b74: xorps    xmm1, xmm1
+180348b77: test     r8b, r8b
+180348b7a: jne      0x180348b8d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::WillDamageKill() -> bool +0x1d
+180348b7c: movss    xmm0, [rcx+0x20]
+180348b81: comiss   xmm0, xmm1
+180348b84: jbe      0x180348b8d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::WillDamageKill() -> bool +0x1d
+180348b86: xor      al, al
+180348b88: add      rsp, 0x28
+180348b8c: ret
+180348b8d: test     rdx, rdx
+180348b90: je       0x180348baf                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::WillDamageKill() -> bool +0x3f
+180348b92: movd     xmm0, [rcx+0x10]
+180348b97: cvtdq2ps xmm0, xmm0
+180348b9a: addss    xmm0, [rcx+0x18]
+180348b9f: subss    xmm0, [rdx+0x1c]
+180348ba4: comiss   xmm1, xmm0
+180348ba7: setae    al
+180348baa: add      rsp, 0x28
+180348bae: ret
+180348baf: call     0x1801bac80
+180348bb4: int3
+
+====================================================================================================
+[41411] 0x180347870  Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::GetDamageCooldown() -> float
+180347870: sub      rsp, 0x28
+180347874: xor      edx, edx
+180347876: mov      ecx, 8
+18034787b: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+180347880: mulss    xmm0, [rip+0x176b4b0]                    mem@0x181ab2d38 val=0x3eb333333e19999a
+180347888: add      rsp, 0x28
+18034788c: ret
+18034788d: int3
+18034788e: int3
+18034788f: int3
+180347890: push     rbx
+180347892: push     rbp
+180347893: push     rsi
+180347894: push     rdi
+180347895: sub      rsp, 0x48
+180347899: cmp      [rip+0x1f42a9b], 0                       mem@0x18228a33b val=0x352001fae28c00
+1803478a0: movzx    ebp, r8b
+1803478a4: movaps   [rsp+0x30], xmm6
+1803478a9: mov      edi, edx
+1803478ab: mov      rbx, rcx
+1803478ae: jne      0x1803478c3                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x33
+1803478b0: lea      rcx, [rip+0x1e005e1]                     mem@0x182147e98 val=0x2000894d
+1803478b7: call     0x1801baa40
+1803478bc: mov      [rip+0x1f42a78], 1                       mem@0x18228a33b val=0x352001fae28c00
+1803478c3: xor      edx, edx
+1803478c5: mov      ecx, 0x30
+1803478ca: call     0x18034c0c0                              -> Assets.Scripts.Inventory.Stats.PlayerStats::GetStat() -> float
+1803478cf: movd     xmm6, edi
+1803478d3: cvtdq2ps xmm6, xmm6
+1803478d6: mulss    xmm6, xmm0
+1803478da: addss    xmm6, [rbx+0x44]
+1803478df: mov      [rbx+0x44], 0
+1803478e6: cmp      [rip+0x1f425e5], 0                       mem@0x182289ed2 val=0x186001face280000
+1803478ed: jne      0x180347902                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x72
+1803478ef: lea      rcx, [rip+0x1df648a]                     mem@0x18213dd80 val=0x2000808f
+1803478f6: call     0x1801baa40
+1803478fb: mov      [rip+0x1f425d0], 1                       mem@0x182289ed2 val=0x186001face280000
+180347902: mov      rcx, [rip+0x1df6477]                     mem@0x18213dd80 val=0x2000808f
+180347909: cmp      [rcx+0xe4], 0
+180347910: jne      0x180347917                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x87
+180347912: call     0x1801bad10
+180347917: cvtps2pd xmm0, xmm6
+18034791a: call     0x18024e790
+18034791f: cvttsd2si esi, xmm0
+180347923: movd     xmm1, esi
+180347927: cvtdq2ps xmm1, xmm1
+18034792a: subss    xmm6, xmm1
+18034792e: addss    xmm6, [rbx+0x44]
+180347933: movss    [rbx+0x44], xmm6
+180347938: test     bpl, bpl
+18034793b: je       0x180347a05                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x175
+180347941: mov      eax, [rbx+0x14]
+180347944: cmp      [rbx+0x10], eax
+180347947: jl       0x180347a05                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x175
+18034794d: movss    xmm0, [rbx+0x1c]
+180347952: comiss   xmm0, [rbx+0x18]
+180347956: jbe      0x180347a05                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x175
+18034795c: subss    xmm0, [rbx+0x18]
+180347961: movd     xmm1, esi
+180347965: xor      edx, edx
+180347967: cvtdq2ps xmm1, xmm1
+18034796a: minss    xmm0, xmm1
+18034796e: call     0x180299a90                              -> .<>c::.cctor() -> void +0x120
+180347973: mov      edi, eax
+180347975: test     eax, eax
+180347977: jle      0x180347a9e                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x20e
+18034797d: movd     xmm0, esi
+180347981: xorps    xmm1, xmm1
+180347984: cvtdq2ps xmm0, xmm0
+180347987: addss    xmm0, [rbx+0x18]
+18034798c: comiss   xmm1, xmm0
+18034798f: ja       0x1803479a0                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x110
+180347991: movss    xmm1, [rbx+0x1c]
+180347996: comiss   xmm0, xmm1
+180347999: jbe      0x1803479a3                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x113
+18034799b: movaps   xmm0, xmm1
+18034799e: jmp      0x1803479a3                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x113
+1803479a0: xorps    xmm0, xmm0
+1803479a3: movss    [rbx+0x18], xmm0
+1803479a8: mov      rax, [rip+0x1e004e9]                     mem@0x182147e98 val=0x2000894d
+1803479af: cmp      [rax+0xe4], 0
+1803479b6: jne      0x1803479c7                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x137
+1803479b8: mov      rcx, rax
+1803479bb: call     0x1801bad10
+1803479c0: mov      rax, [rip+0x1e004d1]                     mem@0x182147e98 val=0x2000894d
+1803479c7: mov      rax, [rax+0xb8]
+1803479ce: mov      r8, [rax+0x10]
+1803479d2: test     r8, r8
+1803479d5: je       0x1803479f5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x165
+1803479d7: mov      rax, [r8+0x28]
+1803479db: mov      [rsp+0x20], rax
+1803479e0: movd     xmm2, edi
+1803479e4: mov      rcx, [r8+0x40]
+1803479e8: xor      r9d, r9d
+1803479eb: cvtdq2ps xmm2, xmm2
+1803479ee: mov      rdx, rbx
+1803479f1: call     [r8+0x18]
+1803479f5: mov      eax, edi
+1803479f7: movaps   xmm6, [rsp+0x30]
+1803479fc: add      rsp, 0x48
+180347a00: pop      rdi
+180347a01: pop      rsi
+180347a02: pop      rbp
+180347a03: pop      rbx
+180347a04: ret
+180347a05: mov      eax, [rbx+0x14]
+180347a08: cmp      [rbx+0x10], eax
+180347a0b: jge      0x180347a9e                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x20e
+180347a11: cmp      [rbx+0x10], 0
+180347a15: jle      0x180347a9e                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x20e
+180347a1b: movd     xmm0, esi
+180347a1f: xorps    xmm1, xmm1
+180347a22: cvtdq2ps xmm0, xmm0
+180347a25: comiss   xmm1, xmm0
+180347a28: jae      0x180347a9e                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x20e
+180347a2a: mov      ebp, [rbx+0x10]
+180347a2d: movd     xmm2, eax
+180347a31: cvtdq2ps xmm2, xmm2
+180347a34: lea      eax, [rsirbp]
+180347a37: movd     xmm0, eax
+180347a3b: cvtdq2ps xmm0, xmm0
+180347a3e: comiss   xmm1, xmm0
+180347a41: ja       0x180347a4d                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x1bd
+180347a43: comiss   xmm0, xmm2
+180347a46: jbe      0x180347a50                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x1c0
+180347a48: movaps   xmm0, xmm2
+180347a4b: jmp      0x180347a50                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x1c0
+180347a4d: xorps    xmm0, xmm0
+180347a50: cvttss2si edi, xmm0
+180347a54: mov      [rbx+0x10], edi
+180347a57: mov      rax, [rip+0x1e0043a]                     mem@0x182147e98 val=0x2000894d
+180347a5e: cmp      [rax+0xe4], 0
+180347a65: jne      0x180347a76                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x1e6
+180347a67: mov      rcx, rax
+180347a6a: call     0x1801bad10
+180347a6f: mov      rax, [rip+0x1e00422]                     mem@0x182147e98 val=0x2000894d
+180347a76: mov      rax, [rax+0xb8]
+180347a7d: sub      edi, ebp
+180347a7f: mov      r8, [rax+0x10]
+180347a83: test     r8, r8
+180347a86: je       0x1803479f5                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x165
+180347a8c: mov      rcx, [r8+0x28]
+180347a90: mov      [rsp+0x20], rcx
+180347a95: movd     xmm2, esi
+180347a99: jmp      0x1803479e4                              -> Assets.Scripts.Inventory__Items__Pickups.PlayerHealth::Heal() -> int +0x154
+180347a9e: movaps   xmm6, [rsp+0x30]
+180347aa3: xor      eax, eax
+180347aa5: add      rsp, 0x48
+180347aa9: pop      rdi
+180347aaa: pop      rsi
+180347aab: pop      rbp
+180347aac: pop      rbx
+180347aad: ret
+180347aae: int3
+180347aaf: int3
+180347ab0: cmp      [rcx+0x10], 0
+180347ab4: setle    al
+180347ab7: ret
+180347ab8: int3
+
