@@ -1,4 +1,4 @@
-# Megabonk Demo — Reverse Engineering Notes & IL2CPP Offsets
+﻿# Megabonk Demo â€” Reverse Engineering Notes & IL2CPP Offsets
 
 Research workspace for the Steam demo **Megabonk Demo** (v0.6, Unity IL2CPP metadata v29, x64).
 This repository documents the game's IL2CPP runtime layout, class/field offsets, method RVAs,
@@ -7,14 +7,14 @@ leaderboard serialization and validation logic, and the progression formulas fou
 
 ## What is in this repository
 
-- `megabonk_offsets.py` — single source of truth for class slots, struct offsets, field constants,
+- `megabonk_offsets.py` â€” single source of truth for class slots, struct offsets, field constants,
   enum values, method RVAs and reference floats used by the tooling.
-- `docs/OFFSETS.md` — detailed offset & structure reference with live-verified evidence notes.
-- `docs/REVERSE_ENGINEERING.md` — architecture notes: leaderboard networking, validation, run
+- `docs/OFFSETS.md` â€” detailed offset & structure reference with live-verified evidence notes.
+- `docs/REVERSE_ENGINEERING.md` â€” architecture notes: leaderboard networking, validation, run
   telemetry (`Potato`), and progression formulas.
-- `tools/` — read-only research helpers: Capstone disassembler with call/string annotations,
+- `tools/` â€” read-only research helpers: Capstone disassembler with call/string annotations,
   IL2CPP metadata browser, live memory probe, delegate mapping helpers.
-- `rea/disasm-*.txt` — saved disassembly evidence for the methods referenced in the docs.
+- `rea/disasm-*.txt` â€” saved disassembly evidence for the methods referenced in the docs.
 
 ## Highlights
 
@@ -28,14 +28,14 @@ leaderboard serialization and validation logic, and the progression formulas fou
   secret is embedded in the client (16 bytes XOR `0x55`, UTF-8 decoded with replacement then
   re-encoded). Validation is entirely client-side (`Leaderboards.CanShowScore`).
 - **Potato validator**: flag checks for collisions, kill spikes, gold spikes, HP limits, damage
-  buckets and kills-per-minute thresholds; details in `docs/OFFSETS.md` §3.4 and
+  buckets and kills-per-minute thresholds; details in `docs/OFFSETS.md` Â§3.4 and
   `docs/REVERSE_ENGINEERING.md`.
-- **Enemy HP scaling**: `EnemyData.hp × (1 + runTimer/60×0.065 + (5^(finalSwarmTimer/60)−1) +
-  (4^stageIndex−1) + Difficulty) × (elite ? 10 : 1)`.
+- **Enemy HP scaling**: `EnemyData.hp Ă— (1 + runTimer/60Ă—0.065 + (5^(finalSwarmTimer/60)â’1) +
+  (4^stageIndexâ’1) + Difficulty) Ă— (elite ? 10 : 1)`.
 - **XP / levels**: 1000-entry threshold table, max level 999 at 3,086,717 XP; XP gain scales with
-  elite kills (×10) and `XpIncreaseMultiplier`.
+  elite kills (Ă—10) and `XpIncreaseMultiplier`.
 - **Weapon scaling**: per-stat `StatModifier` additions/multiplications summed across weapon
-  upgrades; live Aura example documented in `docs/OFFSETS.md` §8h.
+  upgrades; live Aura example documented in `docs/OFFSETS.md` Â§8h.
 
 ## Scope / omissions
 
@@ -55,3 +55,4 @@ disassembly and ctypes for read-only live-process inspection.
 
 Unofficial fan research, not affiliated with the developer or publisher. Game code and assets
 belong to their respective owners.
+
