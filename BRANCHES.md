@@ -8,7 +8,7 @@ not know (see `megabonk_profiles.py`).
 | Branch  | Game build | Executable | GameAssembly.dll SHA-256 | Status |
 |---------|------------|------------|--------------------------|--------|
 | `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | verified offsets, tested live |
-| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach + safety guard verified against full build (in-match verification pending) |
+| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run |
 | `main`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | frozen mirror of the original demo release |
 
 ## How the trainer decides

@@ -526,9 +526,10 @@ class Trainer:
         mask = self.g.u32(addr + DI_LAYER_MASK)
         if rng is None or mask is None:
             return False
-        # live default: range 5.0, mask 0x1200 (layers 9+12). Requiring the mask filters
-        # random metadata pointers that share the klass pointer and a float-looking field.
-        if mask != 0x1200:
+        # live default: range 5.0; mask is 0x1200 (layers 9+12) in demo, 0x21200 in full 1.0.69
+        # (extra layer bit 0x20000). Requiring the core 0x1200 bits filters random metadata
+        # pointers that share the klass pointer and a float-looking field.
+        if (mask & 0x1200) != 0x1200:
             return False
         # range is normally 5.0; allow up to 1e6 so our own written value stays valid
         return 0.05 < rng < 1e6
