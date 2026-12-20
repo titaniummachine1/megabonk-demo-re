@@ -615,6 +615,7 @@ struct Trainer {
     bool  smart_interact = true;  // E priority: free -> affordable paid best->worst -> traders last
     float damage_mult = 10000.0f; // number of +10% damage steps (0 = off, 10000 = AUTO: min steps to kill)
     bool  perma_stonks = true;    // keep the Stonks powerup effect active permanently
+    bool  bunnyhop = true;        // holding Space jumps again as soon as possible after landing
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -725,7 +726,7 @@ struct Trainer {
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
         mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
-        mix(&damage_mult, 4); mix(&perma_stonks, 1);
+        mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         return h;
     }
 
@@ -750,21 +751,22 @@ struct Trainer {
             else if (!strcmp(key, "smart_interact")) smart_interact = iv != 0;
             else if (!strcmp(key, "damage_mult")) damage_mult = fminf(10000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "perma_stonks")) perma_stonks = iv != 0;
+            else if (!strcmp(key, "bunnyhop")) bunnyhop = iv != 0;
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                 damage_mult, perma_stonks ? 1 : 0);
+                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                damage_mult, perma_stonks ? 1 : 0);
+                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0);
         fclose(f);
     }
 
@@ -2048,6 +2050,8 @@ static LPVOID g_tryinteract_target = nullptr;
 static void (__fastcall* oTryInteract)(void*, void*) = nullptr;
 static LPVOID g_enemydamage_target = nullptr;
 static void (__fastcall* oEnemyDamage)(void*, void*, void*) = nullptr;
+static LPVOID g_movementtick_target = nullptr;
+static void (__fastcall* oMovementTick)(void*, void*) = nullptr;
 static void* g_diupdate_orig = nullptr;
 
 static bool g_imgui_ready = false;
@@ -2133,6 +2137,7 @@ static void draw_menu() {
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests");
     ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
     ImGui::Checkbox("Perma Stonks (Stonks gold powerup effect never expires)", &g_trainer.perma_stonks);
+    ImGui::Checkbox("Bunnyhop (hold Space = jump again as soon as possible)", &g_trainer.bunnyhop);
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerup spawner (spawns at your feet; in-run only)");
@@ -2414,6 +2419,20 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
     if (wrote) *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
 }
 
+// Bunnyhop: while Space is held and the player is grounded, force PlayerMovement's jump-pressed
+// byte (+0x128) before MovementTick reads it; MovementTick then calls Jump() as soon as CanJump()
+// allows (i.e., the moment the player is grounded and off jump cooldown).
+static void __fastcall hkMovementTick(void* self, void* method) {
+    if (g_ga && g_guard_ok && self && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+        if (g_trainer.bunnyhop && (GetAsyncKeyState(VK_SPACE) & 0x8000) &&
+            rd<uint8_t>((uintptr_t)self + Off::PM_GROUNDED_FIELD) != 0) {
+            uint8_t one = 1;
+            write_mem((uintptr_t)self + Off::PM_JUMP_INPUT_FIELD, &one, 1);
+        }
+    }
+    if (oMovementTick) oMovementTick(self, method);
+}
+
 static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_render_done_evt) WaitForSingleObject(g_render_done_evt, INFINITE);
     else return 0;
@@ -2422,6 +2441,7 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_diupdate_target) MH_DisableHook(g_diupdate_target);
     if (g_tryinteract_target) MH_DisableHook(g_tryinteract_target);
     if (g_enemydamage_target) MH_DisableHook(g_enemydamage_target);
+    if (g_movementtick_target) MH_DisableHook(g_movementtick_target);
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
         WaitForSingleObject(g_scan_thread, 7000);
@@ -2492,10 +2512,12 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s5 = MH_CreateHook(g_tryinteract_target, (LPVOID)&hkTryInteract, (LPVOID*)&oTryInteract);
     g_enemydamage_target = (LPVOID)(g_ga + Off::ENEMY_DAMAGE_RVA);
     MH_STATUS s6 = MH_CreateHook(g_enemydamage_target, (LPVOID)&hkEnemyDamage, (LPVOID*)&oEnemyDamage);
+    g_movementtick_target = (LPVOID)(g_ga + Off::PM_MOVEMENT_TICK_RVA);
+    MH_STATUS s7 = MH_CreateHook(g_movementtick_target, (LPVOID)&hkMovementTick, (LPVOID*)&oMovementTick);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d enable=%d guard=%d",
-             (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s4, g_guard_ok ? 1 : 0);
-    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s4 != MH_OK) {
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d enable=%d guard=%d",
+             (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s4, g_guard_ok ? 1 : 0);
+    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();

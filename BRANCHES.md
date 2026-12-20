@@ -151,7 +151,12 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   permanently by refreshing it every 3 s via `PlayerStatusEffects::OnPickupTriggered(self, 8)`
   (RVA `0x448d50`, same call a Stonks pickup makes). Instance chain: MyPlayer static `+0x8` ->
   `+0x90` PlayerInventory -> `+0x38` PlayerStatusEffects (re-read each refresh, gated on
-  `Potato.isRunning`). Status shows `stonks PERMA`.
+  `Potato.isRunning`). Status shows `stonks PERMA xN` (refresh counter).
+- **Bunnyhop** (menu checkbox, default ON): hooks `PlayerMovement::MovementTick` (RVA
+  `0x33f770`); while Space is held and the player is grounded (`PlayerMovement +0xDF`), it sets
+  the jump-pressed byte `+0x128` right before the original MovementTick runs, so MovementTick's
+  own `cmp [rbx+0x128]` -> `PlayerMovement::Jump()` path fires the instant `CanJump()` is true
+  (grounded + off jump reset cooldown); airborne ticks are untouched so extra jumps aren't wasted.
 - **Background scanner crash fix**: the heap sweeps (`scan_for_qword`, `scan_heap_two`) now copy
   with `ReadProcessMemory(GetCurrentProcess(), ...)` instead of a direct `memcpy` after a
   `VirtualQuery` check. During a stage transition the game could free a region between the check

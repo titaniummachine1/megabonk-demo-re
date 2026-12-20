@@ -109,6 +109,13 @@ constexpr uintptr_t ENEMY_HP_FIELD                = 0x80;     // Enemy.hp (float
 constexpr uintptr_t ENEMY_FLAGS_FIELD             = 0xBC;     // Enemy flags (int, bit0 elite)
 constexpr uintptr_t ENEMY_DMG_REDUCTION_FIELD     = 0xD8;     // Enemy damage reduction (float)
 
+// Bunnyhop: PlayerMovement::MovementTick checks the jump-pressed byte at +0x128 right before
+// calling PlayerMovement::Jump(). Forcing it to 1 while Space is held and the player is grounded
+// (+0xDF) makes the game call Jump() the moment CanJump() becomes true after landing.
+constexpr uintptr_t PM_MOVEMENT_TICK_RVA = 0x33F770; // PlayerMovement::MovementTick
+constexpr uintptr_t PM_GROUNDED_FIELD    = 0xDF;     // bool grounded (StartGrounded/StopGrounded)
+constexpr uintptr_t PM_JUMP_INPUT_FIELD  = 0x128;    // jump-pressed byte checked by MovementTick
+
 // Verified Interact RVAs of the free / auto-collectable interactable classes (full 1.0.69).
 constexpr uintptr_t POT_INTERACT_RVA            = 0x472340; // Assets.Scripts.Inventory__Items__Pickups.Interactables.InteractablePot
 constexpr uintptr_t BANANARANG_INTERACT_RVA     = 0x4C4ED0; // InteractableBananarang
