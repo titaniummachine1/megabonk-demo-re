@@ -97,6 +97,21 @@ constexpr uintptr_t GAMEOBJECT_GET_ACTIVE_SELF_RVA = 0x22AC430; // GameObject::g
 constexpr uintptr_t SLOT_MY_TIME                = 0x2F62398; // MyTime class metadata-usage slot
 constexpr uintptr_t MYTIME_TIME_FIELD           = 0x04;    // MyTime static: game Time.time (float)
 
+// ChargeShrine (zone-charging shrines: stand inside their trigger, chargeProgress fills over
+// currentChargeTime seconds; Update() calls Complete() at 1.0, then next Update fires
+// EncounterWindows::AddEncounter(1) for the upgrade reward). Forcing the in-zone byte (+0x12D)
+// makes every shrine think the player is inside its zone and start charging immediately.
+constexpr const char* CHARGESHRINE_CLASS_NS    = "";
+constexpr const char* CHARGESHRINE_CLASS_NAME  = "ChargeShrine";
+constexpr uintptr_t CS_CHARGE_TIME_FIELD        = 0x58; // base charge duration (float seconds)
+constexpr uintptr_t CS_CURRENT_CHARGE_FIELD     = 0x5C; // effective charge duration (float; init on enter)
+constexpr uintptr_t CS_PROGRESS_FIELD           = 0x60; // chargeProgress 0..1 (float)
+constexpr uintptr_t CS_INTERRUPTED_FIELD        = 0x100; // bool cleared on trigger exit
+constexpr uintptr_t CS_COMPLETED_FIELD          = 0x124; // bool completed
+constexpr uintptr_t CS_REWARD_TIME_FIELD        = 0x128; // float rewardTime
+constexpr uintptr_t CS_REWARD_GIVEN_FIELD       = 0x12C; // bool rewardGiven
+constexpr uintptr_t CS_IN_RANGE_FIELD           = 0x12D; // bool player-in-zone (set by OnTriggerEnter)
+
 // Potato (run stats)
 constexpr uintptr_t POTATO_FLAGS      = 0x08;
 constexpr uintptr_t POTATO_IS_RUNNING = 0x6C;

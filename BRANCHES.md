@@ -8,7 +8,7 @@ not know (see `megabonk_profiles.py`).
 | Branch  | Game build | Executable | GameAssembly.dll SHA-256 | Status |
 |---------|------------|------------|--------------------------|--------|
 | `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | verified offsets, tested live |
-| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run; native ImGui overlay (native/overlay_full.cpp) verified live in-run (menu render, all cheats, F11 unload/restore, persistent guard); auto-collect free interactables and enemy no-clip verified live in-run |
+| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run; native ImGui overlay (native/overlay_full.cpp) verified live in-run (menu render, all cheats, F11 unload/restore, persistent guard); auto-collect free interactables and enemy no-clip verified live in-run; monster-drop chest auto-open and charge-shrine in-range verified live |
 | `main`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | frozen mirror of the original demo release |
 
 ## How the trainer decides
@@ -86,6 +86,13 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   `ItemInventory::AddItem`), deactivates the chest (`GameObject::SetActive(go,false)`), fires the
   static `OpenChest.A_Open` Action (Credit Card Green etc. subscribe to it) and sets `pickedup`.
   Verified live: `auto-open dropped chest: type=0 [1]` (status `drops=1`).
+- **Charge Shrines always in range** (menu checkbox, default ON): the heap sweep also collects live
+  `ChargeShrine` instances; the main thread forces the in-zone byte `+0x12D` (set by
+  `OnTriggerEnter`, cleared by `OnTriggerExit`) on each active, not-yet-completed shrine every
+  250 ms and initializes the effective charge duration `+0x5C` from the base charge time `+0x58`
+  when the player never entered. `ChargeShrine::Update` then fills `chargeProgress` (`+0x60`),
+  calls `Complete()` and fires `EncounterWindows::AddEncounter(1)` for the reward offer.
+  Verified live: 16 Forest shrines forced in-range, Charge Shrine reward window appeared in ~5 s.
 - **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot

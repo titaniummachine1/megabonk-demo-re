@@ -354,12 +354,16 @@ static bool valid_dp_for(uintptr_t a, uintptr_t klass) {
     return rd<uintptr_t>(col + Off::OBJ_CACHED_PTR) != 0;
 }
 
-// Monster-drop chest (OpenChest) candidate list shared between the scanner thread and main thread.
+// Monster-drop chest (OpenChest) + ChargeShrine candidate lists shared between scanner and main.
 static SRWLOCK g_oc_lock = SRWLOCK_INIT;
 static uintptr_t g_oc_cands[64];
 static int g_oc_cand_count = 0;
 static uintptr_t g_oc_klass_shared = 0;
 static volatile LONG g_auto_freebies_on = 1;
+static uintptr_t g_cs_cands[128];
+static int g_cs_cand_count = 0;
+static uintptr_t g_cs_klass_shared = 0;
+static volatile LONG g_shrine_charge_on = 1;
 
 static bool valid_oc_for(uintptr_t a, uintptr_t klass) {
     if (!klass || rd<uintptr_t>(a) != klass) return false;
@@ -373,14 +377,35 @@ static bool valid_oc_for(uintptr_t a, uintptr_t klass) {
     return true;
 }
 
-template <typename F>
-static void scan_for_qword_collect(uint64_t needle, F valid, std::vector<uintptr_t>& out,
-                                   size_t max_count, size_t max_region = 0x20000000) {
+static bool valid_cs_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    if (rd<uint64_t>(a + 8) != 0) return false;
+    if (!rd<uintptr_t>(a + Off::OBJ_CACHED_PTR)) return false;
+    float base = rd<float>(a + Off::CS_CHARGE_TIME_FIELD);
+    if (!(base > 0.0f) || base > 1e6f) return false;
+    float cur = rd<float>(a + Off::CS_CURRENT_CHARGE_FIELD);
+    if (cur == cur && (cur < -0.001f || cur > 1e6f)) return false;
+    float prog = rd<float>(a + Off::CS_PROGRESS_FIELD);
+    if (!(prog >= 0.0f) || prog > 1.001f) return false;
+    if (rd<uint8_t>(a + Off::CS_COMPLETED_FIELD) > 1) return false;
+    if (rd<uint8_t>(a + Off::CS_REWARD_GIVEN_FIELD) > 1) return false;
+    if (rd<uint8_t>(a + Off::CS_IN_RANGE_FIELD) > 1) return false;
+    return true;
+}
+
+// One heap sweep collecting matches for two class pointers (OpenChest + ChargeShrine).
+template <typename F1, typename F2>
+static void scan_heap_two(uint64_t n1, F1 v1, std::vector<uintptr_t>& o1, size_t max1,
+                          uint64_t n2, F2 v2, std::vector<uintptr_t>& o2, size_t max2,
+                          size_t max_region = 0x20000000) {
     uintptr_t addr = 0;
     MEMORY_BASIC_INFORMATION mbi;
     const size_t CHUNK = 8 * 1024 * 1024;
     std::vector<uint8_t> buf;
-    while (addr < 0x7FFFFFFFFFFFULL && out.size() < max_count) {
+    while (addr < 0x7FFFFFFFFFFFULL) {
+        bool done1 = !n1 || o1.size() >= max1;
+        bool done2 = !n2 || o2.size() >= max2;
+        if (done1 && done2) break;
         if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
         uintptr_t base = (uintptr_t)mbi.BaseAddress;
         size_t size = mbi.RegionSize;
@@ -391,22 +416,34 @@ static void scan_for_qword_collect(uint64_t needle, F valid, std::vector<uintptr
                         size > 0 && size <= max_region);
         if (priv_rw) {
             size_t off = 0;
-            while (off + 8 <= size && out.size() < max_count) {
+            while (off + 8 <= size) {
                 if (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) return;
+                done1 = !n1 || o1.size() >= max1;
+                done2 = !n2 || o2.size() >= max2;
+                if (done1 && done2) break;
                 size_t n = std::min(CHUNK, size - off);
                 if (!readable(base + off, n)) break;
                 buf.resize(n);
                 memcpy(buf.data(), (void*)(base + off), n);
-                for (size_t i = 0; i + 8 <= n && out.size() < max_count; i += 8) {
-                    if (memcmp(buf.data() + i, &needle, 8) == 0) {
-                        uintptr_t cand = base + off + i;
-                        if (valid(cand)) {
-                            bool dup = false;
-                            for (auto x : out) if (x == cand) { dup = true; break; }
-                            if (!dup) out.push_back(cand);
-                        }
+                for (size_t i = 0; i + 8 <= n; i += 8) {
+                    uint64_t q = 0;
+                    memcpy(&q, buf.data() + i, 8);
+                    uintptr_t cand = base + off + i;
+                    if (n1 && !done1 && q == n1 && v1(cand)) {
+                        bool dup = false;
+                        for (auto x : o1) if (x == cand) { dup = true; break; }
+                        if (!dup) o1.push_back(cand);
+                        done1 = o1.size() >= max1;
                     }
+                    if (n2 && !done2 && q == n2 && v2(cand)) {
+                        bool dup = false;
+                        for (auto x : o2) if (x == cand) { dup = true; break; }
+                        if (!dup) o2.push_back(cand);
+                        done2 = o2.size() >= max2;
+                    }
+                    if (done1 && done2) break;
                 }
+                if (done1 && done2) break;
                 if (n < CHUNK) break;
                 off += n - 8;
             }
@@ -430,6 +467,7 @@ static DWORD WINAPI scanner_thread(LPVOID) {
             InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
             AcquireSRWLockExclusive(&g_oc_lock);
             g_oc_cand_count = 0;
+            g_cs_cand_count = 0;
             ReleaseSRWLockExclusive(&g_oc_lock);
             last_oc_scan = 0;
             LONG gen = InterlockedIncrement(&g_run_generation);
@@ -437,6 +475,7 @@ static DWORD WINAPI scanner_thread(LPVOID) {
         } else if (!in_run && prev_in_run) {
             AcquireSRWLockExclusive(&g_oc_lock);
             g_oc_cand_count = 0;
+            g_cs_cand_count = 0;
             ReleaseSRWLockExclusive(&g_oc_lock);
             log_line("scanner: run ended");
         }
@@ -487,25 +526,41 @@ static DWORD WINAPI scanner_thread(LPVOID) {
         }
         if (WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) break;
 
-        // Monster-drop chest candidates (OpenChest) - throttled heap sweep while auto-collect is on.
-        if (InterlockedCompareExchange(&g_auto_freebies_on, 0, 0)) {
+        // Monster-drop chest (OpenChest) + ChargeShrine candidates - one throttled heap sweep.
+        bool want_oc = InterlockedCompareExchange(&g_auto_freebies_on, 0, 0) != 0;
+        bool want_cs = InterlockedCompareExchange(&g_shrine_charge_on, 0, 0) != 0;
+        if (want_oc || want_cs) {
             uint64_t now = GetTickCount64();
             if (now - last_oc_scan >= 2500) {
                 last_oc_scan = now;
-                if (!g_oc_klass_shared)
+                if (want_oc && !g_oc_klass_shared)
                     g_oc_klass_shared = il2cpp_class(Off::OPENCHEST_CLASS_NS, Off::OPENCHEST_CLASS_NAME);
-                uintptr_t k = g_oc_klass_shared;
-                if (k) {
-                    std::vector<uintptr_t> found;
-                    scan_for_qword_collect((uint64_t)k, [k](uintptr_t a) { return valid_oc_for(a, k); }, found, 64);
+                if (want_cs && !g_cs_klass_shared)
+                    g_cs_klass_shared = il2cpp_class(Off::CHARGESHRINE_CLASS_NS, Off::CHARGESHRINE_CLASS_NAME);
+                uintptr_t k_oc = want_oc ? g_oc_klass_shared : 0;
+                uintptr_t k_cs = want_cs ? g_cs_klass_shared : 0;
+                if (k_oc || k_cs) {
+                    std::vector<uintptr_t> found_oc, found_cs;
+                    scan_heap_two((uint64_t)k_oc, [k_oc](uintptr_t a) { return valid_oc_for(a, k_oc); }, found_oc, 64,
+                                  (uint64_t)k_cs, [k_cs](uintptr_t a) { return valid_cs_for(a, k_cs); }, found_cs, 128);
                     AcquireSRWLockExclusive(&g_oc_lock);
-                    g_oc_cand_count = (int)found.size();
-                    for (int i = 0; i < g_oc_cand_count; i++) g_oc_cands[i] = found[i];
+                    if (want_oc) {
+                        g_oc_cand_count = (int)found_oc.size();
+                        for (int i = 0; i < g_oc_cand_count; i++) g_oc_cands[i] = found_oc[i];
+                    }
+                    if (want_cs) {
+                        g_cs_cand_count = (int)found_cs.size();
+                        for (int i = 0; i < g_cs_cand_count; i++) g_cs_cands[i] = found_cs[i];
+                    }
                     ReleaseSRWLockExclusive(&g_oc_lock);
-                    static int last_oc_logged = -1;
-                    if ((int)found.size() != last_oc_logged) {
-                        last_oc_logged = (int)found.size();
+                    static int last_oc_logged = -1, last_cs_logged = -1;
+                    if (want_oc && (int)found_oc.size() != last_oc_logged) {
+                        last_oc_logged = (int)found_oc.size();
                         log_line("scanner: OpenChest candidates = %d", last_oc_logged);
+                    }
+                    if (want_cs && (int)found_cs.size() != last_cs_logged) {
+                        last_cs_logged = (int)found_cs.size();
+                        log_line("scanner: ChargeShrine candidates = %d", last_cs_logged);
                     }
                 }
             }
@@ -526,6 +581,7 @@ struct Trainer {
     bool  pause_on_menu = false;
     bool  auto_freebies = true;   // auto-collect free interactables (pots, shrines, keys, ...)
     bool  enemy_noclip = true;    // disable Player<->Enemy collision (enemies don't push/hit by contact)
+    bool  shrine_charge = true;   // every ChargeShrine thinks the player is in range (auto-charges)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -553,6 +609,12 @@ struct Trainer {
     // enemy no-clip bookkeeping
     int  layer_player = -1, layer_enemy = -1;
     bool noclip_active = false;
+
+    // charge shrine bookkeeping
+    uintptr_t chargeshrine_klass = 0;
+    uint64_t last_shrine_force = 0;
+    int shrines_forced = 0;
+    int shrine_log_budget = 40;
 
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
@@ -603,7 +665,7 @@ struct Trainer {
         };
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
         mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
-        mix(&enemy_noclip, 1);
+        mix(&enemy_noclip, 1); mix(&shrine_charge, 1);
         return h;
     }
 
@@ -624,19 +686,20 @@ struct Trainer {
             else if (!strcmp(key, "pause_on_menu")) pause_on_menu = iv != 0;
             else if (!strcmp(key, "auto_freebies")) auto_freebies = iv != 0;
             else if (!strcmp(key, "enemy_noclip")) enemy_noclip = iv != 0;
+            else if (!strcmp(key, "shrine_charge")) shrine_charge = iv != 0;
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
-                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0);
+                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
-                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0);
+                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0);
         fclose(f);
     }
 
@@ -1331,6 +1394,64 @@ struct Trainer {
         }
     }
 
+    // ChargeShrine: force the "player in zone" byte (+0x12D) on every live shrine so they charge
+    // even when the player is far away; Update() then fills chargeProgress and completes them,
+    // which pops the upgrade reward encounter (EncounterWindows::AddEncounter(1)).
+    void apply_charge_shrines(uint64_t now) {
+        if (!shrine_charge || !g_ga) return;
+        if (now - last_shrine_force < 250) return;
+        last_shrine_force = now;
+        if (!chargeshrine_klass) {
+            chargeshrine_klass = il2cpp_class(Off::CHARGESHRINE_CLASS_NS, Off::CHARGESHRINE_CLASS_NAME);
+            if (chargeshrine_klass)
+                log_line("chargeshine class = 0x%llx", (unsigned long long)chargeshrine_klass);
+        }
+        if (!chargeshrine_klass) return;
+
+        uintptr_t cands[128];
+        int n = 0;
+        AcquireSRWLockShared(&g_oc_lock);
+        n = g_cs_cand_count;
+        if (n > 128) n = 128;
+        for (int i = 0; i < n; i++) cands[i] = g_cs_cands[i];
+        ReleaseSRWLockShared(&g_oc_lock);
+        if (n <= 0) return;
+
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef bool  (__fastcall* ActiveSelfFn)(void*, void*);
+        for (int i = 0; i < n; i++) {
+            uintptr_t c = cands[i];
+            bool ok = c && readable(c + Off::CS_IN_RANGE_FIELD, 1) &&
+                      rd<uintptr_t>(c) == chargeshrine_klass &&
+                      rd<uint64_t>(c + 8) == 0 && rd<uintptr_t>(c + 0x10) != 0;
+            if (!ok) continue;
+            if (rd<uint8_t>(c + Off::CS_COMPLETED_FIELD) != 0) continue;
+            if (rd<uint8_t>(c + Off::CS_REWARD_GIVEN_FIELD) != 0) continue;
+            float base = rd<float>(c + Off::CS_CHARGE_TIME_FIELD);
+            float cur = rd<float>(c + Off::CS_CURRENT_CHARGE_FIELD);
+            float prog = rd<float>(c + Off::CS_PROGRESS_FIELD);
+            if (!(base > 0.0f) || base > 1e6f) continue;
+            if (!(prog >= 0.0f) || prog >= 1.0f) continue;
+            if (!(cur > 0.0f) || cur > 1e6f) {
+                // effective charge duration is normally initialized on trigger enter; use base
+                if (!write_mem(c + Off::CS_CURRENT_CHARGE_FIELD, &base, 4)) continue;
+                cur = base;
+            }
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)c, nullptr);
+            if (!go || !((ActiveSelfFn)(g_ga + Off::GAMEOBJECT_GET_ACTIVE_SELF_RVA))((void*)go, nullptr)) continue;
+            if (rd<uint8_t>(c + Off::CS_IN_RANGE_FIELD) == 0) {
+                uint8_t one = 1;
+                if (!write_mem(c + Off::CS_IN_RANGE_FIELD, &one, 1)) continue;
+                shrines_forced++;
+                if (shrine_log_budget > 0) {
+                    shrine_log_budget--;
+                    log_line("charge shrine in-range forced: 0x%llx base=%.1fs cur=%.1fs prog=%.2f [%d]",
+                             (unsigned long long)c, base, cur, prog, shrines_forced);
+                }
+            }
+        }
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
@@ -1344,6 +1465,8 @@ struct Trainer {
                 last_freebie_class_scan = 0;
                 dropped_chests = 0;
                 last_dropped_chest_scan = 0;
+                shrines_forced = 0;
+                last_shrine_force = 0;
             }
         }
     }
@@ -1370,6 +1493,7 @@ struct Trainer {
         apply_chests(now);
         auto_freebies_scan(di_self, now);
         auto_dropped_chests_scan(now);
+        apply_charge_shrines(now);
     }
 
     void tick() {
@@ -1411,6 +1535,7 @@ struct Trainer {
         if (h != settings_hash) { settings_hash = h; settings_dirty_time = now; }
         if (settings_dirty_time && now - settings_dirty_time >= 800) { save_settings(); settings_dirty_time = 0; }
         InterlockedExchange(&g_auto_freebies_on, auto_freebies ? 1 : 0);
+        InterlockedExchange(&g_shrine_charge_on, shrine_charge ? 1 : 0);
 
         bool in_run = potato_static && (rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) != 0);
         char fb_status[48];
@@ -1418,7 +1543,7 @@ struct Trainer {
         else snprintf(fb_status, sizeof(fb_status), "off");
         const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s drops=%d | freebies %s | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s drops=%d | freebies %s | shrines %s%d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -1426,7 +1551,7 @@ struct Trainer {
                  noclip_status,
                  skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
                  dropped_chests,
-                 fb_status, in_run ? 1 : 0);
+                 fb_status, shrine_charge ? "in-range x" : "off x", shrines_forced, in_run ? 1 : 0);
 
         static uint64_t last_status_log = 0;
         if (now - last_status_log >= 3000) {
@@ -1532,6 +1657,7 @@ static void draw_menu() {
     ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
     ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests");
+    ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
     if (ImGui::Button("Save settings now")) g_trainer.save_settings();
     ImGui::SameLine();
