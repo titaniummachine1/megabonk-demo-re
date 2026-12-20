@@ -1980,6 +1980,9 @@ struct Trainer {
         if (auto_freebies) snprintf(fb_status, sizeof(fb_status), "auto x%d", freebies_collected);
         else snprintf(fb_status, sizeof(fb_status), "off");
         const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
+        char stonks_status[32];
+        if (perma_stonks) snprintf(stonks_status, sizeof(stonks_status), "PERMA x%d", stonks_refreshes);
+        else snprintf(stonks_status, sizeof(stonks_status), "off");
         char dstep_s[40];
         if (dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", dmg_last_step);
         else snprintf(dstep_s, sizeof(dstep_s), "%.4g", dmg_last_step);
@@ -1998,7 +2001,7 @@ struct Trainer {
                  dropped_chests,
                  fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
                  shrine_charge ? "in-range x" : "off x", shrines_forced,
-                 perma_stonks ? "PERMA" : "off", powerups_spawned, in_run ? 1 : 0);
+                 stonks_status, powerups_spawned, in_run ? 1 : 0);
 
         static uint64_t last_status_log = 0;
         if (now - last_status_log >= 3000) {
