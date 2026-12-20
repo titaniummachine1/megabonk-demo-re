@@ -82,6 +82,21 @@ constexpr uintptr_t CAGE_INTERACT_RVA           = 0x4C60F0; // InteractableCage 
 constexpr const char* POT_CLASS_NS              = "Assets.Scripts.Inventory__Items__Pickups.Interactables";
 constexpr const char* POT_CLASS_NAME            = "InteractablePot";
 
+// Monster-drop chests: OpenChest components (trigger-based, not BaseInteractable) that grant a
+// random chest item when the player touches them. Opened by calling the game's own
+// ChestUtility::OpenChestNoAnimation(chestType) (the "skip chest animation" path) + SetActive(false)
+// + the static OpenChest.A_Open Action (item effects like Credit Card Green subscribe to it).
+constexpr const char* OPENCHEST_CLASS_NS        = "Assets.Scripts.Inventory__Items__Pickups.Interactables";
+constexpr const char* OPENCHEST_CLASS_NAME      = "OpenChest";
+constexpr uintptr_t OPENCHEST_TYPE_FIELD        = 0x20; // EChest chestType (0 Normal, 1 Corrupt, 2 Free)
+constexpr uintptr_t OPENCHEST_READY_FIELD       = 0x28; // float readyForPickupTime (MyTime.time)
+constexpr uintptr_t OPENCHEST_PICKEDUP_FIELD    = 0x2C; // bool pickedup
+constexpr uintptr_t CHEST_OPEN_NO_ANIM_RVA      = 0x451950; // ChestUtility::OpenChestNoAnimation(int chestType, mi)
+constexpr uintptr_t GAMEOBJECT_SET_ACTIVE_RVA   = 0x22ABD20; // GameObject::SetActive(go, bool, mi)
+constexpr uintptr_t GAMEOBJECT_GET_ACTIVE_SELF_RVA = 0x22AC430; // GameObject::get_activeSelf(go, mi)
+constexpr uintptr_t SLOT_MY_TIME                = 0x2F62398; // MyTime class metadata-usage slot
+constexpr uintptr_t MYTIME_TIME_FIELD           = 0x04;    // MyTime static: game Time.time (float)
+
 // Potato (run stats)
 constexpr uintptr_t POTATO_FLAGS      = 0x08;
 constexpr uintptr_t POTATO_IS_RUNNING = 0x6C;

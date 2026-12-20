@@ -75,8 +75,17 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   current interaction range (`Physics.OverlapSphere` + `GetComponent<BaseInteractable>`, the same
   path `DetectInteractables::FixedUpdate` uses) and calls the verified virtual `CanInteract` /
   `Interact` on free interactables: pots/urns, bananarang, magnet and Moai shrines, tumbleweed,
-  gifts, boomboxes (when unused), cage keys, unlock pedestals (weapon/tome/item) and cages when a
-  key is held. Verified live: 72 pickups on a new run (pots, Moai shrines, magnet shrines).
+  gifts, boomboxes (when unused), cage keys, unlock pedestals (weapon/tome/item), cages when a
+  key is held, and monster-drop chests (`OpenChest`). Verified live: 72 pickups on a new run
+  (pots, Moai shrines, magnet shrines).
+- **Monster-drop chests** (`OpenChest`, trigger-based chests dropped by enemies, included in
+  auto-collect / `F9`): a throttled background heap sweep finds live `OpenChest` instances; the
+  main thread waits out the 0.6 s drop delay (`readyForPickupTime` vs `MyTime.time`) and grants
+  the item through the game's own `ChestUtility::OpenChestNoAnimation(chestType)` (same call as
+  the `skip_chest_animation` setting, uses luck stat + `ItemUtility::GetRandomChestItem` +
+  `ItemInventory::AddItem`), deactivates the chest (`GameObject::SetActive(go,false)`), fires the
+  static `OpenChest.A_Open` Action (Credit Card Green etc. subscribe to it) and sets `pickedup`.
+  Verified live: `auto-open dropped chest: type=0 [1]` (status `drops=1`).
 - **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot

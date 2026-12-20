@@ -354,8 +354,72 @@ static bool valid_dp_for(uintptr_t a, uintptr_t klass) {
     return rd<uintptr_t>(col + Off::OBJ_CACHED_PTR) != 0;
 }
 
+// Monster-drop chest (OpenChest) candidate list shared between the scanner thread and main thread.
+static SRWLOCK g_oc_lock = SRWLOCK_INIT;
+static uintptr_t g_oc_cands[64];
+static int g_oc_cand_count = 0;
+static uintptr_t g_oc_klass_shared = 0;
+static volatile LONG g_auto_freebies_on = 1;
+
+static bool valid_oc_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    if (rd<uint64_t>(a + 8) != 0) return false;                     // monitor
+    if (!rd<uintptr_t>(a + Off::OBJ_CACHED_PTR)) return false;      // native object alive
+    int ct = rd<int>(a + Off::OPENCHEST_TYPE_FIELD);
+    if (ct < 0 || ct > 2) return false;
+    if (rd<uint8_t>(a + Off::OPENCHEST_PICKEDUP_FIELD) != 0) return false;
+    float ready = rd<float>(a + Off::OPENCHEST_READY_FIELD);
+    if (!(ready == ready) || ready < -1.0f || ready > 1e12f) return false;
+    return true;
+}
+
+template <typename F>
+static void scan_for_qword_collect(uint64_t needle, F valid, std::vector<uintptr_t>& out,
+                                   size_t max_count, size_t max_region = 0x20000000) {
+    uintptr_t addr = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    const size_t CHUNK = 8 * 1024 * 1024;
+    std::vector<uint8_t> buf;
+    while (addr < 0x7FFFFFFFFFFFULL && out.size() < max_count) {
+        if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
+        uintptr_t base = (uintptr_t)mbi.BaseAddress;
+        size_t size = mbi.RegionSize;
+        DWORD p = mbi.Protect & 0xFF;
+        bool priv_rw = (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+                        (p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                         p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) &&
+                        size > 0 && size <= max_region);
+        if (priv_rw) {
+            size_t off = 0;
+            while (off + 8 <= size && out.size() < max_count) {
+                if (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) return;
+                size_t n = std::min(CHUNK, size - off);
+                if (!readable(base + off, n)) break;
+                buf.resize(n);
+                memcpy(buf.data(), (void*)(base + off), n);
+                for (size_t i = 0; i + 8 <= n && out.size() < max_count; i += 8) {
+                    if (memcmp(buf.data() + i, &needle, 8) == 0) {
+                        uintptr_t cand = base + off + i;
+                        if (valid(cand)) {
+                            bool dup = false;
+                            for (auto x : out) if (x == cand) { dup = true; break; }
+                            if (!dup) out.push_back(cand);
+                        }
+                    }
+                }
+                if (n < CHUNK) break;
+                off += n - 8;
+            }
+        }
+        uintptr_t next = base + size;
+        if (next <= addr) break;
+        addr = next;
+    }
+}
+
 static DWORD WINAPI scanner_thread(LPVOID) {
     bool prev_in_run = false;
+    uint64_t last_oc_scan = 0;
     while (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 1000) == WAIT_TIMEOUT) {
         if (!g_ga) continue;
         uintptr_t pst = resolve_class(Off::SLOT_POTATO, "Potato");
@@ -364,9 +428,16 @@ static DWORD WINAPI scanner_thread(LPVOID) {
         if (in_run && !prev_in_run) {
             InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr);
             InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
+            AcquireSRWLockExclusive(&g_oc_lock);
+            g_oc_cand_count = 0;
+            ReleaseSRWLockExclusive(&g_oc_lock);
+            last_oc_scan = 0;
             LONG gen = InterlockedIncrement(&g_run_generation);
             log_line("scanner: run started (generation %ld)", gen);
         } else if (!in_run && prev_in_run) {
+            AcquireSRWLockExclusive(&g_oc_lock);
+            g_oc_cand_count = 0;
+            ReleaseSRWLockExclusive(&g_oc_lock);
             log_line("scanner: run ended");
         }
         prev_in_run = in_run;
@@ -414,6 +485,31 @@ static DWORD WINAPI scanner_thread(LPVOID) {
                 }
             }
         }
+        if (WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) break;
+
+        // Monster-drop chest candidates (OpenChest) - throttled heap sweep while auto-collect is on.
+        if (InterlockedCompareExchange(&g_auto_freebies_on, 0, 0)) {
+            uint64_t now = GetTickCount64();
+            if (now - last_oc_scan >= 2500) {
+                last_oc_scan = now;
+                if (!g_oc_klass_shared)
+                    g_oc_klass_shared = il2cpp_class(Off::OPENCHEST_CLASS_NS, Off::OPENCHEST_CLASS_NAME);
+                uintptr_t k = g_oc_klass_shared;
+                if (k) {
+                    std::vector<uintptr_t> found;
+                    scan_for_qword_collect((uint64_t)k, [k](uintptr_t a) { return valid_oc_for(a, k); }, found, 64);
+                    AcquireSRWLockExclusive(&g_oc_lock);
+                    g_oc_cand_count = (int)found.size();
+                    for (int i = 0; i < g_oc_cand_count; i++) g_oc_cands[i] = found[i];
+                    ReleaseSRWLockExclusive(&g_oc_lock);
+                    static int last_oc_logged = -1;
+                    if ((int)found.size() != last_oc_logged) {
+                        last_oc_logged = (int)found.size();
+                        log_line("scanner: OpenChest candidates = %d", last_oc_logged);
+                    }
+                }
+            }
+        }
     }
     return 0;
 }
@@ -446,6 +542,13 @@ struct Trainer {
     uint64_t last_freebie_class_scan = 0;
     int freebies_collected = 0;
     int freebie_log_budget = 40;
+
+    // monster-drop chest auto-open bookkeeping
+    uintptr_t openchest_klass = 0;
+    uintptr_t my_time_static = 0;
+    uint64_t last_dropped_chest_scan = 0;
+    int dropped_chests = 0;
+    int dropped_chest_log_budget = 40;
 
     // enemy no-clip bookkeeping
     int  layer_player = -1, layer_enemy = -1;
@@ -1150,6 +1253,84 @@ struct Trainer {
         noclip_active = false;
     }
 
+    // Monster-drop chests (OpenChest): trigger-based chests dropped by enemies. Normally the
+    // player must touch them; we open ready ones anywhere on the map by calling the game's own
+    // skip-animation path (ChestUtility::OpenChestNoAnimation), deactivating the object and firing
+    // OpenChest.A_Open (item effects such as Credit Card Green subscribe to it). Main thread only.
+    void auto_dropped_chests_scan(uint64_t now) {
+        if (!auto_freebies || !g_ga) return;
+        if (now - last_dropped_chest_scan < 300) return;
+        last_dropped_chest_scan = now;
+        if (!openchest_klass) {
+            openchest_klass = il2cpp_class(Off::OPENCHEST_CLASS_NS, Off::OPENCHEST_CLASS_NAME);
+            if (openchest_klass) {
+                uintptr_t st = rd<uintptr_t>(openchest_klass + Off::KLASS_STATIC_FIELDS);
+                uintptr_t del = st ? rd<uintptr_t>(st) : 0;
+                log_line("openchest class = 0x%llx static=%llx A_Open=%llx",
+                         (unsigned long long)openchest_klass, (unsigned long long)st,
+                         (unsigned long long)del);
+            }
+        }
+        if (!openchest_klass) return;
+
+        uintptr_t cands[64];
+        int n = 0;
+        AcquireSRWLockShared(&g_oc_lock);
+        n = g_oc_cand_count;
+        if (n > 64) n = 64;
+        for (int i = 0; i < n; i++) cands[i] = g_oc_cands[i];
+        ReleaseSRWLockShared(&g_oc_lock);
+        if (n <= 0) return;
+
+        if (!my_time_static) {
+            uintptr_t mk = resolve_class(Off::SLOT_MY_TIME, "MyTime");
+            if (mk) my_time_static = rd<uintptr_t>(mk + Off::KLASS_STATIC_FIELDS);
+        }
+        float now_time = my_time_static ? rd<float>(my_time_static + Off::MYTIME_TIME_FIELD) : 0.0f;
+
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef bool  (__fastcall* ActiveSelfFn)(void*, void*);
+        typedef void  (__fastcall* SetActiveFn)(void*, uint8_t, void*);
+        typedef void  (__fastcall* OpenNoAnimFn)(int, void*);
+
+        int done = 0;
+        for (int i = 0; i < n && done < 16; i++) {
+            uintptr_t c = cands[i];
+            bool ok = c && readable(c, 0x30) && rd<uintptr_t>(c) == openchest_klass &&
+                      rd<uint64_t>(c + 8) == 0 && rd<uintptr_t>(c + 0x10) != 0 &&
+                      rd<uint8_t>(c + Off::OPENCHEST_PICKEDUP_FIELD) == 0;
+            int ctype = ok ? rd<int>(c + Off::OPENCHEST_TYPE_FIELD) : -1;
+            if (!ok || ctype < 0 || ctype > 2) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)c, nullptr);
+            if (!go || !((ActiveSelfFn)(g_ga + Off::GAMEOBJECT_GET_ACTIVE_SELF_RVA))((void*)go, nullptr)) continue;
+            float ready = rd<float>(c + Off::OPENCHEST_READY_FIELD);
+            if (now_time > 0.0f && ready == ready && ready > now_time) continue; // wait out drop delay
+
+            // Grant the chest item via the game's own no-animation path.
+            ((OpenNoAnimFn)(g_ga + Off::CHEST_OPEN_NO_ANIM_RVA))(ctype, nullptr);
+            // Deactivate the chest object.
+            ((SetActiveFn)(g_ga + Off::GAMEOBJECT_SET_ACTIVE_RVA))((void*)go, 0, nullptr);
+            // Fire OpenChest.A_Open (static Action) exactly like OpenChest::OnTriggerStay does.
+            uintptr_t st = rd<uintptr_t>(openchest_klass + Off::KLASS_STATIC_FIELDS);
+            uintptr_t del = st ? rd<uintptr_t>(st) : 0;
+            if (del && readable(del + 0x48, 8)) {
+                uintptr_t fn = rd<uintptr_t>(del + 0x18);
+                uintptr_t rdx = rd<uintptr_t>(del + 0x28);
+                uintptr_t rcx = rd<uintptr_t>(del + 0x40);
+                if (fn && readable(fn, 4)) ((void (__fastcall*)(void*, void*))fn)((void*)rcx, (void*)rdx);
+            }
+            uint8_t one = 1;
+            write_mem(c + Off::OPENCHEST_PICKEDUP_FIELD, &one, 1);
+            done++;
+            dropped_chests++;
+            if (dropped_chest_log_budget > 0) {
+                dropped_chest_log_budget--;
+                log_line("auto-open dropped chest: type=%d (0x%llx) [%d]",
+                         ctype, (unsigned long long)c, dropped_chests);
+            }
+        }
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
@@ -1161,6 +1342,8 @@ struct Trainer {
                 freebies_collected = 0;
                 last_freebie_scan = 0;
                 last_freebie_class_scan = 0;
+                dropped_chests = 0;
+                last_dropped_chest_scan = 0;
             }
         }
     }
@@ -1186,6 +1369,7 @@ struct Trainer {
         apply_pickup_collider();
         apply_chests(now);
         auto_freebies_scan(di_self, now);
+        auto_dropped_chests_scan(now);
     }
 
     void tick() {
@@ -1226,6 +1410,7 @@ struct Trainer {
         uint32_t h = settings_signature();
         if (h != settings_hash) { settings_hash = h; settings_dirty_time = now; }
         if (settings_dirty_time && now - settings_dirty_time >= 800) { save_settings(); settings_dirty_time = 0; }
+        InterlockedExchange(&g_auto_freebies_on, auto_freebies ? 1 : 0);
 
         bool in_run = potato_static && (rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) != 0);
         char fb_status[48];
@@ -1233,13 +1418,14 @@ struct Trainer {
         else snprintf(fb_status, sizeof(fb_status), "off");
         const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s | freebies %s | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s drops=%d | freebies %s | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
                          (pickup_patched ? " [hook]" : " [off]"),
                  noclip_status,
                  skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
+                 dropped_chests,
                  fb_status, in_run ? 1 : 0);
 
         static uint64_t last_status_log = 0;
@@ -1345,7 +1531,7 @@ static void draw_menu() {
     ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
     ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
     ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
-    ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key)");
+    ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests");
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
     if (ImGui::Button("Save settings now")) g_trainer.save_settings();
     ImGui::SameLine();
