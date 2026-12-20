@@ -127,6 +127,19 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   left untouched (portals/boss spawners still work when standing next to them). Unaffordable
   chests are skipped (and cleared from `currentInteractable` if the game had selected one), so E
   never gets stuck on "Can't afford".
+- **Damage boost** (menu `Damage boost: +10% steps` slider, default `10000` = AUTO): hooks
+  `Enemy::Damage` (RVA `0x4ac7b0`) and before the original runs raises
+  `DamageContainer.damage` (`+0x1c`) by the smallest integer number of +10% steps that makes the
+  hit lethal, then restores the container after. `1x` hits that already kill are left untouched
+  (`dmg_onehot`, no overkill cap / no early clamp); otherwise `k >= 1` with
+  `(orig * (1 + 0.1*k)) * extra >= hp` against `Enemy.hp` (`+0x80`), where `extra` mirrors
+  `Enemy::Damage`'s own multipliers: elite damage multiplier (`flags +0xbc` bit0 ->
+  `GetStat(0x17)`) and damage reduction (`+0xd8` -> `1 - reduction` unless container flags
+  `+0x4c & 5 == 5`). Slider 10000 = AUTO (no step ceiling; tracks final-swarm HP growth); lower
+  values cap `k` at N; 0 = off. Status shows `dmg <steps>(auto) last=+<k> steps (+<10k>%)`; menu
+  shows cap `x1+0.1N` / AUTO, last boosted hit (+steps, +%, x-factor), and hits/1-shot/boosted
+  counters. Verified live: auto computed k=601456 / 646250 on the stacked high-HP bosses, and a
+  manual 573-step cap (x58.36) boosted normal hits.
 - **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot

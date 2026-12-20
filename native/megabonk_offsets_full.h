@@ -91,6 +91,19 @@ constexpr uintptr_t POOLMGR_PICKUP_MANAGER_OFF = 0x28;    // PoolManager static 
 // `72 18` (jb +0x18) at RVA 0x4D7398 so the big DetectPickups sphere pulls powerups just like XP.
 constexpr uintptr_t PICKUP_OTSTAY_JB_RVA = 0x4D7398;
 
+// Damage boost: hook Enemy::Damage(self, DamageContainer*) and temporarily raise
+// DamageContainer.damage (+0x1c) by the smallest number of +10% steps that makes the hit lethal
+// (auto mode = slider 10000: no step ceiling; 1x hits that already kill are left untouched).
+// Enemy layout (verified in Enemy::Damage 0x4ac7b0): hp +0x80, flags +0xbc (bit0 = elite ->
+// damage *= PlayerStats.GetStat(0x17) EliteDamageMultiplier), damageReduction +0xd8 (applied as
+// damage *= 1 - reduction unless container flags +0x4c & 5 == 5), shield +0xb8.
+constexpr uintptr_t ENEMY_DAMAGE_RVA              = 0x4AC7B0; // Assets.Scripts.Actors.Enemies.Enemy::Damage
+constexpr uintptr_t DAMAGE_CONTAINER_DAMAGE_FIELD = 0x1C;     // DamageContainer.damage (float)
+constexpr uintptr_t DAMAGE_CONTAINER_FLAGS_FIELD  = 0x4C;     // DamageContainer.flags (int)
+constexpr uintptr_t ENEMY_HP_FIELD                = 0x80;     // Enemy.hp (float)
+constexpr uintptr_t ENEMY_FLAGS_FIELD             = 0xBC;     // Enemy flags (int, bit0 elite)
+constexpr uintptr_t ENEMY_DMG_REDUCTION_FIELD     = 0xD8;     // Enemy damage reduction (float)
+
 // Verified Interact RVAs of the free / auto-collectable interactable classes (full 1.0.69).
 constexpr uintptr_t POT_INTERACT_RVA            = 0x472340; // Assets.Scripts.Inventory__Items__Pickups.Interactables.InteractablePot
 constexpr uintptr_t BANANARANG_INTERACT_RVA     = 0x4C4ED0; // InteractableBananarang

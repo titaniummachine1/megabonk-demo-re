@@ -605,6 +605,7 @@ struct Trainer {
     bool  enemy_noclip = true;    // disable Player<->Enemy collision (enemies don't push/hit by contact)
     bool  shrine_charge = true;   // every ChargeShrine thinks the player is in range (auto-charges)
     bool  smart_interact = true;  // E priority: free -> affordable paid best->worst -> traders last
+    float damage_mult = 10000.0f; // number of +10% damage steps (0 = off, 10000 = AUTO: min steps to kill)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -654,6 +655,10 @@ struct Trainer {
     bool      smart_classes_resolved = false;
     int smart_interact_log_budget = 80;
     int smart_interact_count = 0;
+
+    // damage boost diagnostics (for status)
+    uint64_t dmg_hits = 0, dmg_onehit = 0, dmg_boosted = 0;
+    double   dmg_last_step = 0.0;
 
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
@@ -705,6 +710,7 @@ struct Trainer {
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
         mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
+        mix(&damage_mult, 4);
         return h;
     }
 
@@ -727,19 +733,22 @@ struct Trainer {
             else if (!strcmp(key, "enemy_noclip")) enemy_noclip = iv != 0;
             else if (!strcmp(key, "shrine_charge")) shrine_charge = iv != 0;
             else if (!strcmp(key, "smart_interact")) smart_interact = iv != 0;
+            else if (!strcmp(key, "damage_mult")) damage_mult = fminf(10000.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
-                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0);
+                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
+                 damage_mult);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
-                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0);
+                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
+                damage_mult);
         fclose(f);
     }
 
@@ -1898,13 +1907,20 @@ struct Trainer {
         if (auto_freebies) snprintf(fb_status, sizeof(fb_status), "auto x%d", freebies_collected);
         else snprintf(fb_status, sizeof(fb_status), "off");
         const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
+        char dstep_s[40];
+        if (dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", dmg_last_step);
+        else snprintf(dstep_s, sizeof(dstep_s), "%.4g", dmg_last_step);
+        int dmg_steps_s = (int)lroundf(damage_mult);
+        if (dmg_steps_s < 0) dmg_steps_s = 0;
+        if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s drops=%d | freebies %s%s | shrines %s%d | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s drops=%d | freebies %s%s | shrines %s%d | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
                          (pickup_patched ? " [hook]" : " [off]"),
                  noclip_status,
+                 dmg_steps_s, dmg_steps_s >= 10000 ? "(auto)" : "", dstep_s, dmg_last_step * 10.0,
                  skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
                  dropped_chests,
                  fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
@@ -1953,6 +1969,8 @@ static LPVOID g_resize_target = nullptr;
 static LPVOID g_diupdate_target = nullptr;
 static LPVOID g_tryinteract_target = nullptr;
 static void (__fastcall* oTryInteract)(void*, void*) = nullptr;
+static LPVOID g_enemydamage_target = nullptr;
+static void (__fastcall* oEnemyDamage)(void*, void*, void*) = nullptr;
 static void* g_diupdate_orig = nullptr;
 
 static bool g_imgui_ready = false;
@@ -2011,6 +2029,24 @@ static void draw_menu() {
     ImGui::Separator();
     ImGui::Checkbox("God mode / full health  (F1)", &g_trainer.god_mode);
     ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)  (F10)", &g_trainer.enemy_noclip);
+    {
+        int dmg_steps = (int)lroundf(g_trainer.damage_mult);
+        if (dmg_steps < 0) dmg_steps = 0;
+        if (dmg_steps > 10000) dmg_steps = 10000;
+        if (ImGui::SliderInt("Damage boost: +10% steps (0=off, 10000=auto)", &dmg_steps, 0, 10000, "%d steps"))
+            g_trainer.damage_mult = (float)dmg_steps;
+        if (dmg_steps >= 10000)
+            ImGui::TextDisabled("  AUTO: smallest integer +10%% step count that one-shots (no cap, 1x kills untouched)");
+        else
+            ImGui::TextDisabled("  cap x%.2f (+%.0f%% max), only boosts hits that don't already one-shot", 1.0 + 0.1 * dmg_steps, 10.0 * dmg_steps);
+        char dstep_s[40];
+        if (g_trainer.dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", g_trainer.dmg_last_step);
+        else snprintf(dstep_s, sizeof(dstep_s), "%.4g", g_trainer.dmg_last_step);
+        ImGui::TextDisabled("  last boosted hit: +%s steps (+%.0f%% dmg, x%.2f) | hits=%llu 1-shot=%llu boosted=%llu",
+                            dstep_s, g_trainer.dmg_last_step * 10.0, 1.0 + 0.1 * g_trainer.dmg_last_step,
+                            (unsigned long long)g_trainer.dmg_hits, (unsigned long long)g_trainer.dmg_onehit,
+                            (unsigned long long)g_trainer.dmg_boosted);
+    }
     ImGui::SliderFloat("Movement speed  (F2 +0.5 / F3 -0.5 / F4 reset)", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
     ImGui::SliderFloat("Interaction range  (F6 x100/off)", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
     ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
@@ -2220,6 +2256,86 @@ static void __fastcall hkTryInteract(void* self, void* method) {
     if (oTryInteract) oTryInteract(self, method);
 }
 
+// Enemy::Damage(self, DamageContainer*): raise DamageContainer.damage (+0x1c) by the smallest
+// integer number of +10% steps needed to make this hit lethal, then restore it after the original.
+//  - 1x hit already kills: leave damage completely untouched (no overkill cap / no early clamp).
+//  - otherwise (slider N > 0): smallest k >= 1 with (orig * (1 + 0.1*k)) * extra >= hp, capped at
+//    N unless AUTO (N = 10000, no step ceiling). extra = elite damage multiplier (flags bit0) *
+//    damage reduction factor (1 - [enemy+0xd8] unless container flags &5==5), mirroring
+//    Enemy::Damage's own post-entry multipliers.
+//  - steps == 0: normal hits are left unchanged.
+static void __fastcall hkEnemyDamage(void* self, void* container, void* method) {
+    float steps_f = g_trainer.damage_mult;
+    bool wrote = false;
+    float orig = 0.0f;
+    if (container && self && readable((uintptr_t)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD, 4)) {
+        orig = *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD);
+        if (orig > 0.0f && orig < 1e30f) {
+            g_trainer.dmg_hits++;
+            float extra = 1.0f;
+            if (rd<uint32_t>((uintptr_t)self + Off::ENEMY_FLAGS_FIELD) & 1u) {
+                typedef float (__fastcall* GetStatFn)(int, void*);
+                float st = ((GetStatFn)(g_ga + Off::PICKUP_GETSTAT_RVA))(0x17, nullptr);
+                if (st > 0.01f && st < 1000.0f) extra *= st;
+            }
+            float red = rd<float>((uintptr_t)self + Off::ENEMY_DMG_REDUCTION_FIELD);
+            uint32_t cflags = rd<uint32_t>((uintptr_t)container + Off::DAMAGE_CONTAINER_FLAGS_FIELD);
+            if (red > 0.0f && red < 0.999f && (cflags & 5u) != 5u) extra *= (1.0f - red);
+
+            float hp = rd<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
+            int steps = (int)lroundf(steps_f);
+            if (steps < 0) steps = 0;
+            if (steps > 10000) steps = 10000;
+            bool auto_steps = steps >= 10000; // max slider = auto: no step ceiling
+            float desired = orig;
+            if (hp > 0.0f && extra > 0.0f) {
+                float baseActual = orig * extra;
+                if (baseActual >= hp) {
+                    // 1x already kills: do not boost and do not add an artificial overkill cap.
+                    g_trainer.dmg_onehit++;
+                } else if (steps > 0) {
+                    // Smallest k with (orig * (1 + 0.1*k)) * extra >= hp.
+                    double ratio = (double)hp / ((double)orig * (double)extra);
+                    double kd = ceil((ratio - 1.0) * 10.0 - 1e-9);
+                    if (kd < 1.0) kd = 1.0;
+                    if (!auto_steps && kd > (double)steps) kd = (double)steps;
+                    double k = kd;
+                    float factor;
+                    if (k <= 1e11) {
+                        auto hitFor = [&](double s) -> float { return (orig * (float)(1.0 + 0.1 * s)) * extra; };
+                        int g = 0;
+                        while (hitFor(k) < hp && (auto_steps || k < (double)steps) && g++ < 64) k += 1.0;
+                        g = 0;
+                        while (k > 1.0 && hitFor(k - 1.0) >= hp && g++ < 64) k -= 1.0;
+                        if (!auto_steps && k > (double)steps) k = (double)steps;
+                        factor = (float)(1.0 + 0.1 * k);
+                    } else {
+                        // Huge final-swarm HP: float spacing is coarser than one 0.1 step; bump by ulps.
+                        factor = (float)(1.0 + 0.1 * k);
+                        if (!(factor < 3.0e38f)) factor = 3.0e38f;
+                        int g = 0;
+                        while ((orig * factor) * extra < hp && (auto_steps || k < (double)steps) && g++ < 64) {
+                            if (factor >= 3.3e38f) break;
+                            factor = nextafterf(factor, INFINITY);
+                        }
+                        k = ((double)factor - 1.0) * 10.0;
+                    }
+                    desired = orig * factor;
+                    g_trainer.dmg_last_step = k;
+                    if ((desired * extra) >= hp) g_trainer.dmg_boosted++;
+                }
+            }
+            if (desired < 0.0f) desired = 0.0f;
+            if (desired != orig) {
+                *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = desired;
+                wrote = true;
+            }
+        }
+    }
+    if (oEnemyDamage) oEnemyDamage(self, container, method);
+    if (wrote) *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
+}
+
 static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_render_done_evt) WaitForSingleObject(g_render_done_evt, INFINITE);
     else return 0;
@@ -2227,6 +2343,7 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_resize_target) MH_DisableHook(g_resize_target);
     if (g_diupdate_target) MH_DisableHook(g_diupdate_target);
     if (g_tryinteract_target) MH_DisableHook(g_tryinteract_target);
+    if (g_enemydamage_target) MH_DisableHook(g_enemydamage_target);
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
         WaitForSingleObject(g_scan_thread, 7000);
@@ -2295,10 +2412,12 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s3 = MH_CreateHook(g_diupdate_target, (LPVOID)&hkDIUpdate, (LPVOID*)&oDIUpdate);
     g_tryinteract_target = (LPVOID)(g_ga + Off::DI_TRYINTERACT_RVA);
     MH_STATUS s5 = MH_CreateHook(g_tryinteract_target, (LPVOID)&hkTryInteract, (LPVOID*)&oTryInteract);
+    g_enemydamage_target = (LPVOID)(g_ga + Off::ENEMY_DAMAGE_RVA);
+    MH_STATUS s6 = MH_CreateHook(g_enemydamage_target, (LPVOID)&hkEnemyDamage, (LPVOID*)&oEnemyDamage);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enable=%d guard=%d",
-             (int)s1, (int)s2, (int)s3, (int)s5, (int)s4, g_guard_ok ? 1 : 0);
-    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s4 != MH_OK) {
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d enable=%d guard=%d",
+             (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s4, g_guard_ok ? 1 : 0);
+    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
