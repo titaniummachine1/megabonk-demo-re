@@ -107,6 +107,26 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   The overlay NOPs those 2 bytes while Auto-collect is ON (restored on toggle-off / unload), so
   powerups inside the pickup radius are pulled in exactly like XP/gold. Status shows
   `freebies auto +magnet`.
+- **Smart E interaction priority** (menu checkbox, default ON): hooks
+  `DetectInteractables::TryInteract` (RVA `0x452500`) and before the original runs scans all
+  `BaseInteractable`s in interaction range (`Physics.OverlapSphere`), then overrides
+  `currentInteractable` (+0x28) with the best actionable target:
+  1. **free things first**: free chests (`EChest.Free`/`FreeCrypt`, chestType 2/3 at `+0x58`) and
+     every other non-special free interactable that passes the virtual `CanInteract`;
+  2. **affordable paid things, best quality first**: chests Corrupt (1) > Ghost (4) > Normal (0)
+     with a real gold check via `InteractableChest::CanAfford` (opening chests at `+0x68`
+     skipped); `InteractableMicrowave` ranked by rarity with price via
+     `InteractableMicrowave::GetPrice` vs gold (`MyPlayer.inventory` `+0x90` ->
+     PlayerInventory gold `+0x68`);
+  3. **menu-opening things last**: `InteractableShrineBalance` / `InteractableShrineMoai`, then
+     traders (`InteractableShadyGuy` shop window).
+  Boss spawners, portals, crypts and fight triggers (13 classes: BossSpawner/BossSpawnerFinal,
+  Portal/PortalFinal, Crypt/CryptLeave/GhostBossLeave, Coffin, DesertGrave, Gravestone,
+  SkeletonKingStatue, CharacterFight, Egg) are excluded from the priority scan so E never fires
+  them remotely; when nothing priority-worthy is in range the game's normal nearest selection is
+  left untouched (portals/boss spawners still work when standing next to them). Unaffordable
+  chests are skipped (and cleared from `currentInteractable` if the game had selected one), so E
+  never gets stuck on "Can't afford".
 - **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot

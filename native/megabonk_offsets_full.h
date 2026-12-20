@@ -158,6 +158,21 @@ constexpr uintptr_t CHEST_FILTER_CODE_CAVE_RVA = 0x34B4D0;       // 16-byte 0xCC
 constexpr size_t    CHEST_FILTER_CODE_CAVE_SIZE = 16;
 constexpr const char* CHEST_CLASS_NAME      = "InteractableChest";
 constexpr const char* CHEST_CLASS_NAMESPACE = "Assets.Scripts.Inventory__Items__Pickups.Chests";
+// Full 1.0.69 InteractableChest instance fields (verified in CanAfford/GetPrice/Interact):
+//   chestType +0x58 (EChest: Normal=0, Corrupt=1, Free=2, FreeCrypt=3, Ghost=4), opening +0x68.
+constexpr uintptr_t CHEST_TYPE_FIELD        = 0x58;
+constexpr uintptr_t CHEST_OPENING_FIELD     = 0x68;
+
+// Smart E interaction priority: hook DetectInteractables::TryInteract (E pressed) and pick the
+// best actionable interactable in range: free things first, then affordable paid things by
+// quality (chests Corrupt > Ghost > Normal; microwave by rarity), traders (ShadyGuy shop window)
+// last. Unaffordable chests are skipped so E never gets stuck on "Can't afford".
+constexpr uintptr_t DI_TRYINTERACT_RVA       = 0x452500; // Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract
+constexpr uintptr_t MYPLAYER_SLOT_RVA        = 0x2F620F8; // MyPlayer class metadata-usage slot
+constexpr uintptr_t MYPLAYER_INVENTORY_OFF   = 0x90;      // MyPlayer.inventory (PlayerInventory*)
+constexpr uintptr_t PLAYER_INV_GOLD_OFF      = 0x68;      // PlayerInventory current gold (float)
+constexpr uintptr_t MICROWAVE_GETPRICE_RVA   = 0x4CC0F0;  // InteractableMicrowave::GetPrice -> float (xmm0)
+constexpr uintptr_t MICROWAVE_RARITY_FIELD   = 0x80;      // InteractableMicrowave.<rarity> (EItemRarity 0..3)
 
 // Safety guard ("anti-snitch"): leaderboard upload gates + Sus::CheckMods. Applied at init and
 // intentionally left in place after overlay unload (persists until game restart).

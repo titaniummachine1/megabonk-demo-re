@@ -604,6 +604,7 @@ struct Trainer {
     bool  auto_freebies = true;   // auto-collect free interactables (pots, shrines, keys, ...)
     bool  enemy_noclip = true;    // disable Player<->Enemy collision (enemies don't push/hit by contact)
     bool  shrine_charge = true;   // every ChargeShrine thinks the player is in range (auto-charges)
+    bool  smart_interact = true;  // E priority: free -> affordable paid best->worst -> traders last
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -643,6 +644,16 @@ struct Trainer {
     uint8_t   auto_magnet_orig[2] = {};
     uintptr_t pickup_mgr_klass = 0;
     int powerups_spawned = 0;
+
+    // smart E interaction priority bookkeeping
+    uintptr_t shady_klass = 0, microwave_klass = 0;
+    uintptr_t menu_klasses[4] = {};    // menu-opening shrines (Balance, Moai) -> tier 2
+    int       menu_class_count = 0;
+    uintptr_t special_klasses[16] = {}; // boss spawners / portals / crypts / fight triggers -> tier 3
+    int       special_class_count = 0;
+    bool      smart_classes_resolved = false;
+    int smart_interact_log_budget = 80;
+    int smart_interact_count = 0;
 
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
@@ -693,7 +704,7 @@ struct Trainer {
         };
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
         mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
-        mix(&enemy_noclip, 1); mix(&shrine_charge, 1);
+        mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         return h;
     }
 
@@ -715,19 +726,20 @@ struct Trainer {
             else if (!strcmp(key, "auto_freebies")) auto_freebies = iv != 0;
             else if (!strcmp(key, "enemy_noclip")) enemy_noclip = iv != 0;
             else if (!strcmp(key, "shrine_charge")) shrine_charge = iv != 0;
+            else if (!strcmp(key, "smart_interact")) smart_interact = iv != 0;
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
-                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0);
+                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
-                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0);
+                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0);
         fclose(f);
     }
 
@@ -1590,6 +1602,209 @@ struct Trainer {
         }
     }
 
+    // ---- smart E interaction priority ---------------------------------------
+    // Hooked from DetectInteractables::TryInteract right before the original runs. Scans all
+    // BaseInteractables in interaction range (the same OverlapSphere FixedUpdate uses) and
+    // replaces currentInteractable with the best actionable target:
+    //   tier 0: free things (free chests Free/FreeCrypt + every other free interactable)
+    //   tier 1: affordable paid things, best quality first
+    //           (chests: Corrupt > Ghost > Normal; microwave: rarity Common<Rare<Epic<Legendary)
+    //   tier 2: trader shop windows (InteractableShadyGuy) last
+    // Unaffordable chests / unusable interactables (CanInteract false) are skipped; if nothing
+    // actionable is in range currentInteractable is cleared so E never sticks on "Can't afford".
+    void select_best_interactable(void* di_self) {
+        if (!smart_interact || !g_ga || !di_self) return;
+        if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
+        if (!shady_klass) {
+            shady_klass = il2cpp_class("", "InteractableShadyGuy");
+            if (shady_klass) log_line("smart E: InteractableShadyGuy class = 0x%llx", (unsigned long long)shady_klass);
+        }
+        if (!microwave_klass) {
+            microwave_klass = il2cpp_class("", "InteractableMicrowave");
+            if (microwave_klass) log_line("smart E: InteractableMicrowave class = 0x%llx", (unsigned long long)microwave_klass);
+        }
+        if (!smart_classes_resolved) {
+            smart_classes_resolved = true;
+            static const char* kMenuNames[] = { "InteractableShrineBalance", "InteractableShrineMoai" };
+            for (const char* nm : kMenuNames) {
+                uintptr_t k = il2cpp_class("", nm);
+                if (k && menu_class_count < 4) menu_klasses[menu_class_count++] = k;
+            }
+            // Progression / encounter triggers: never auto-prioritized over chests/traders; only
+            // picked if nothing else is actionable (mirrors normal E behaviour for portals etc.).
+            static const char* kSpecialNames[] = {
+                "InteractableBossSpawner", "InteractableBossSpawnerFinal",
+                "InteractablePortal", "InteractablePortalFinal",
+                "InteractableCrypt", "InteractableCryptLeave", "InteractableGhostBossLeave",
+                "InteractableCoffin", "InteractableDesertGrave", "InteractableGravestone",
+                "InteractableSkeletonKingStatue", "InteractableCharacterFight", "InteractableEgg",
+            };
+            for (const char* nm : kSpecialNames) {
+                uintptr_t k = il2cpp_class("", nm);
+                if (k && special_class_count < 16) special_klasses[special_class_count++] = k;
+            }
+            log_line("smart E: classes resolved: menu=%d special=%d", menu_class_count, special_class_count);
+        }
+
+        float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
+        if (!mask) mask = 0x21200u;
+
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef void* (__fastcall* GetCompFn)(void*, void*);
+        typedef void  (__fastcall* InitMethodFn)(void*);
+        typedef bool  (__fastcall* CanInteractFn)(void*, void*);
+        typedef bool  (__fastcall* CanAffordFn)(void*, void*);
+        typedef float (__fastcall* GetPriceFn)(void*, void*);
+
+        uintptr_t mislot = g_ga + Off::GET_COMPONENT_MI_SLOT_RVA;
+        uintptr_t mi = rd<uintptr_t>(mislot);
+        if (mi < 0x10000) {
+            ((InitMethodFn)(g_ga + Off::IL2CPP_INIT_METHOD_RVA))((void*)mislot);
+            mi = rd<uintptr_t>(mislot);
+        }
+        if (mi < 0x10000) return;
+
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float ppos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(ppos, tr, nullptr);
+
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
+        if (!arr || !readable(arr + 0x18, 4)) return;
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) return;
+
+        // player gold (for paid microwave affordability)
+        float gold = -1.0f;
+        {
+            uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+            char nm[64];
+            if (mpk && klass_name(mpk, nm, sizeof(nm)) && strcmp(nm, "MyPlayer") == 0) {
+                uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+                uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+                uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+                if (inv) gold = rd<float>(inv + Off::PLAYER_INV_GOLD_OFF);
+            }
+        }
+
+        uintptr_t best_comp = 0;
+        int best_tier = 99, best_q = -1;
+        float best_d2 = 1e30f;
+        const char* best_label = "";
+
+        for (int i = 0; i < len && i < 4096; i++) {
+            uintptr_t col = rd<uintptr_t>(arr + 0x20 + (size_t)i * 8);
+            if (!col) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
+            if (!go) continue;
+            uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            if (unity_obj_dead(comp)) continue;
+
+            uintptr_t k = rd<uintptr_t>(comp);
+            int tier = 0, quality = 0;
+            const char* label = "free";
+            bool is_chest = chest_klass && k == chest_klass;
+            bool is_trader = shady_klass && k == shady_klass;
+            bool is_microwave = microwave_klass && k == microwave_klass;
+
+            if (is_chest) {
+                int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
+                if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
+                if (ctype == 2 || ctype == 3) {           // Free / FreeCrypt (price 0)
+                    tier = 0; quality = 0; label = "free_chest";
+                } else {
+                    // paid chest: must be affordable (CanAfford does the real gold check)
+                    if (!((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)comp, nullptr)) continue;
+                    tier = 1;
+                    if (ctype == 1) { quality = 3; label = "corrupt_chest"; }
+                    else if (ctype == 4) { quality = 2; label = "ghost_chest"; }
+                    else { quality = 1; label = "normal_chest"; }
+                }
+            } else {
+                // virtual CanInteract (free things true; Cage needs key; ShadyGuy not done; etc.)
+                uintptr_t can_fn = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_PTR);
+                uintptr_t can_mi = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_INFO);
+                bool can = true;
+                if (can_fn && readable(can_fn, 4))
+                    can = ((CanInteractFn)can_fn)((void*)comp, (void*)can_mi);
+                if (!can) continue;
+                bool is_menu = false;
+                for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
+                bool is_special = false;
+                for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; break; }
+                if (is_special) {
+                    // Boss spawners / portals / crypts / fight triggers: never auto-prioritized by
+                    // smart E (would fire them remotely across the huge interact range). Leave them
+                    // to the game's normal nearest-target selection.
+                    continue;
+                } else if (is_trader) {
+                    tier = 2; quality = 0; label = "trader";
+                } else if (is_menu) {
+                    tier = 2; quality = 1; label = "menu_shrine";
+                } else if (is_microwave) {
+                    float price = ((GetPriceFn)(g_ga + Off::MICROWAVE_GETPRICE_RVA))((void*)comp, nullptr);
+                    if (!(price == price) || price < 0.0f) continue;
+                    if (price > 0.0f && (gold < 0.0f || gold + 0.01f < price)) continue; // can't afford
+                    int rarity = rd<int>(comp + Off::MICROWAVE_RARITY_FIELD);
+                    if (rarity < 0 || rarity > 4) rarity = 0;
+                    tier = 1; quality = rarity; label = "microwave";
+                } else {
+                    tier = 0; quality = 0; label = "free";
+                }
+            }
+
+            if (tier > best_tier) continue;
+            void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)comp, nullptr);
+            if (!ctr) continue;
+            float cpos[3] = { 0.0f, 0.0f, 0.0f };
+            ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+            float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+            float d2 = dx * dx + dy * dy + dz * dz;
+            bool better = false;
+            if (!best_comp) better = true;
+            else if (tier < best_tier) better = true;
+            else if (tier == best_tier) {
+                if (quality > best_q) better = true;
+                else if (quality == best_q && d2 < best_d2) better = true;
+            }
+            if (better) {
+                best_comp = comp; best_tier = tier; best_q = quality; best_d2 = d2; best_label = label;
+            }
+        }
+
+        uintptr_t cur = rd<uintptr_t>((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE);
+        if (best_comp) {
+            if (cur != best_comp)
+                write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best_comp, 8);
+            smart_interact_count++;
+            if (smart_interact_log_budget > 0) {
+                smart_interact_log_budget--;
+                log_line("smart E: %s (0x%llx) tier=%d q=%d d2=%.1f", best_label,
+                         (unsigned long long)best_comp, best_tier, best_q, best_d2);
+            }
+        } else if (cur) {
+            // Nothing actionable in priority tiers. If the game's own selection is a chest that
+            // can't be afforded (or is already opening), clear it so E never shows "Can't afford";
+            // otherwise leave the game's selection alone (portals / boss spawners / etc. still work
+            // normally when you actually stand next to them).
+            uintptr_t ck = rd<uintptr_t>(cur);
+            if (chest_klass && ck == chest_klass) {
+                bool afford = ((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)cur, nullptr);
+                if (!afford || rd<uint8_t>(cur + Off::CHEST_OPENING_FIELD) != 0) {
+                    uintptr_t zero = 0;
+                    write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &zero, 8);
+                }
+            }
+        }
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
@@ -1736,6 +1951,8 @@ static HANDLE g_ext_unload_evt = nullptr;
 static LPVOID g_present_target = nullptr;
 static LPVOID g_resize_target = nullptr;
 static LPVOID g_diupdate_target = nullptr;
+static LPVOID g_tryinteract_target = nullptr;
+static void (__fastcall* oTryInteract)(void*, void*) = nullptr;
 static void* g_diupdate_orig = nullptr;
 
 static bool g_imgui_ready = false;
@@ -1798,6 +2015,7 @@ static void draw_menu() {
     ImGui::SliderFloat("Interaction range  (F6 x100/off)", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
     ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
     ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
+    ImGui::Checkbox("Smart E priority: free first -> affordable paid best quality -> traders last", &g_trainer.smart_interact);
     ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests");
     ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
@@ -1994,12 +2212,21 @@ static void __fastcall hkDIUpdate(void* self, void* method) {
     if (oDIUpdate) oDIUpdate(self, method);
 }
 
+// E pressed: pick the prioritized interactable (free -> affordable paid best quality -> traders)
+// before the game's TryInteract reads currentInteractable (+0x28) and calls virtual Interact.
+static void __fastcall hkTryInteract(void* self, void* method) {
+    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done)
+        g_trainer.select_best_interactable(self);
+    if (oTryInteract) oTryInteract(self, method);
+}
+
 static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_render_done_evt) WaitForSingleObject(g_render_done_evt, INFINITE);
     else return 0;
     if (g_present_target) MH_DisableHook(g_present_target);
     if (g_resize_target) MH_DisableHook(g_resize_target);
     if (g_diupdate_target) MH_DisableHook(g_diupdate_target);
+    if (g_tryinteract_target) MH_DisableHook(g_tryinteract_target);
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
         WaitForSingleObject(g_scan_thread, 7000);
@@ -2066,10 +2293,12 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s2 = MH_CreateHook(g_resize_target, (LPVOID)&hkResizeBuffers, (LPVOID*)&oResizeBuffers);
     g_diupdate_target = (LPVOID)(g_ga + Off::DI_UPDATE_RVA);
     MH_STATUS s3 = MH_CreateHook(g_diupdate_target, (LPVOID)&hkDIUpdate, (LPVOID*)&oDIUpdate);
+    g_tryinteract_target = (LPVOID)(g_ga + Off::DI_TRYINTERACT_RVA);
+    MH_STATUS s5 = MH_CreateHook(g_tryinteract_target, (LPVOID)&hkTryInteract, (LPVOID*)&oTryInteract);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d enable=%d guard=%d",
-             (int)s1, (int)s2, (int)s3, (int)s4, g_guard_ok ? 1 : 0);
-    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s4 != MH_OK) {
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enable=%d guard=%d",
+             (int)s1, (int)s2, (int)s3, (int)s5, (int)s4, g_guard_ok ? 1 : 0);
+    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
