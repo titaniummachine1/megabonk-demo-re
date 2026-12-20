@@ -116,6 +116,16 @@ constexpr uintptr_t PM_MOVEMENT_TICK_RVA = 0x33F770; // PlayerMovement::Movement
 constexpr uintptr_t PM_GROUNDED_FIELD    = 0xDF;     // bool grounded (StartGrounded/StopGrounded)
 constexpr uintptr_t PM_JUMP_INPUT_FIELD  = 0x128;    // jump-pressed byte checked by MovementTick
 
+// Borgars ("burgers"): OnCollisionEnter heal pickups (not Pickup components).
+constexpr uintptr_t BORGAR_FLAT_HEAL_FIELD    = 0x20;
+constexpr uintptr_t BORGAR_RATIO_HEAL_FIELD   = 0x24;
+constexpr uintptr_t BORGAR_TIMEOUT_TIME_FIELD = 0x2C;
+constexpr uintptr_t BORGAR_UPDATE_RVA         = 0x48AF70; // Borgar::Update(this) - hook for live active instances
+constexpr uintptr_t BORGAR_DESTROY_RVA        = 0x48AB30;
+constexpr uintptr_t PH_GET_COMBINED_MAX_HP_RVA = 0x428A90;
+constexpr uintptr_t PH_HEAL_RVA               = 0x428AF0;
+constexpr uintptr_t PLAYER_HEALTH_FROM_INV_OFF = 0x40;
+
 // Verified Interact RVAs of the free / auto-collectable interactable classes (full 1.0.69).
 constexpr uintptr_t POT_INTERACT_RVA            = 0x472340; // Assets.Scripts.Inventory__Items__Pickups.Interactables.InteractablePot
 constexpr uintptr_t BANANARANG_INTERACT_RVA     = 0x4C4ED0; // InteractableBananarang
@@ -139,6 +149,7 @@ constexpr const char* OPENCHEST_CLASS_NAME      = "OpenChest";
 constexpr uintptr_t OPENCHEST_TYPE_FIELD        = 0x20; // EChest chestType (0 Normal, 1 Corrupt, 2 Free)
 constexpr uintptr_t OPENCHEST_READY_FIELD       = 0x28; // float readyForPickupTime (MyTime.time)
 constexpr uintptr_t OPENCHEST_PICKEDUP_FIELD    = 0x2C; // bool pickedup
+constexpr uintptr_t OPENCHEST_AWAKE_RVA         = 0x46B720; // OpenChest::Awake(this) - hook registers live instances
 constexpr uintptr_t CHEST_OPEN_NO_ANIM_RVA      = 0x451950; // ChestUtility::OpenChestNoAnimation(int chestType, mi)
 constexpr uintptr_t GAMEOBJECT_SET_ACTIVE_RVA   = 0x22ABD20; // GameObject::SetActive(go, bool, mi)
 constexpr uintptr_t GAMEOBJECT_GET_ACTIVE_SELF_RVA = 0x22AC430; // GameObject::get_activeSelf(go, mi)
@@ -151,6 +162,7 @@ constexpr uintptr_t MYTIME_TIME_FIELD           = 0x04;    // MyTime static: gam
 // makes every shrine think the player is inside its zone and start charging immediately.
 constexpr const char* CHARGESHRINE_CLASS_NS    = "";
 constexpr const char* CHARGESHRINE_CLASS_NAME  = "ChargeShrine";
+constexpr uintptr_t CHARGESHRINE_AWAKE_RVA      = 0x4C1D60; // ChargeShrine::Awake(this) - hook registers live instances
 constexpr uintptr_t CS_CHARGE_TIME_FIELD        = 0x58; // base charge duration (float seconds)
 constexpr uintptr_t CS_CURRENT_CHARGE_FIELD     = 0x5C; // effective charge duration (float; init on enter)
 constexpr uintptr_t CS_PROGRESS_FIELD           = 0x60; // chargeProgress 0..1 (float)
@@ -195,6 +207,19 @@ constexpr uintptr_t CHEST_OPENING_FIELD     = 0x68;
 constexpr uintptr_t DI_TRYINTERACT_RVA       = 0x452500; // Assets.Scripts.Inventory__Items__Pickups.Interactables.DetectInteractables::TryInteract
 constexpr uintptr_t MYPLAYER_SLOT_RVA        = 0x2F620F8; // MyPlayer class metadata-usage slot
 constexpr uintptr_t MYPLAYER_INVENTORY_OFF   = 0x90;      // MyPlayer.inventory (PlayerInventory*)
+// Difficulty override (EStat.Difficulty = 0x26 = 38) + enemy cap + free chests hooks.
+constexpr int       ESTAT_DIFFICULTY_ID              = 38;     // EStat.Difficulty (0-based enum value)
+constexpr uintptr_t STATS_NEW_GETSTAT_RVA            = 0x445A40; // float PlayerStatsNew::GetStat(this, int stat, mi)
+constexpr uintptr_t ENEMY_MGR_GETMAXENEMIES_RVA      = 0x419D60; // int EnemyManager::GetNumMaxEnemies(this)
+constexpr uintptr_t MONEY_GETCHESTPRICE_RVA          = 0x4697A0; // int MoneyUtility::GetChestPrice(mi)
+constexpr uintptr_t CHEST_GETPRICE_RVA               = 0x452F50; // int InteractableChest::GetPrice(this)
+constexpr uintptr_t CHEST_GETINTERACTSTRING_RVA      = 0x452E20; // string InteractableChest::GetInteractString(this)
+constexpr uintptr_t INV_CHANGEGOLD_RVA               = 0x4DFF90; // void PlayerInventory::ChangeGold(this, int delta, bool)
+constexpr uintptr_t CHEST_GOLD_DEDUCT_RET_RVA        = 0x4536C9; // return addr after ChangeGold call in OnChestWindowClose
+constexpr uintptr_t TRADER_BUY_RET_RVA               = 0x55F34A; // return addr after ChangeGold call in UpgradeButton::SelectUpgrade (paid shop/trader buys stay paid)
+constexpr uintptr_t MICROWAVE_INTERACT_RVA           = 0x4CC180; // bool InteractableMicrowave::Interact(this)
+constexpr uintptr_t MICROWAVE_GETINTERACTSTRING_RVA  = 0x4CBF10; // string InteractableMicrowave::GetInteractString(this)
+
 constexpr uintptr_t PLAYER_INV_GOLD_OFF      = 0x68;      // PlayerInventory current gold (float)
 constexpr uintptr_t MICROWAVE_GETPRICE_RVA   = 0x4CC0F0;  // InteractableMicrowave::GetPrice -> float (xmm0)
 constexpr uintptr_t MICROWAVE_RARITY_FIELD   = 0x80;      // InteractableMicrowave.<rarity> (EItemRarity 0..3)
