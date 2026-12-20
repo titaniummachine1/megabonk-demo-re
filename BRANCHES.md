@@ -128,9 +128,10 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
      traders (`InteractableShadyGuy` shop window).
   Boss spawners, portals, crypts and fight triggers (13 classes: BossSpawner/BossSpawnerFinal,
   Portal/PortalFinal, Crypt/CryptLeave/GhostBossLeave, Coffin, DesertGrave, Gravestone,
-  SkeletonKingStatue, CharacterFight, Egg) are excluded from the priority scan so E never fires
-  them remotely; when nothing priority-worthy is in range the game's normal nearest selection is
-  left untouched (portals/boss spawners still work when standing next to them). Unaffordable
+  SkeletonKingStatue, CharacterFight, Egg) form tier 2: prioritized BEFORE the menu-opening
+  shrines/traders (tier 3), but only accepted when the player is actually near them (distance
+  <= 50 units) so they are never fired remotely across the huge interact range. When nothing
+  priority-worthy is in range the game's normal nearest selection is left untouched. Unaffordable
   chests are skipped (and cleared from `currentInteractable` if the game had selected one), so E
   never gets stuck on "Can't afford".
 - **Damage boost** (menu `Damage boost: +10% steps` slider, default `10000` = AUTO): hooks
@@ -146,6 +147,16 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   shows cap `x1+0.1N` / AUTO, last boosted hit (+steps, +%, x-factor), and hits/1-shot/boosted
   counters. Verified live: auto computed k=601456 / 646250 on the stacked high-HP bosses, and a
   manual 573-step cap (x58.36) boosted normal hits.
+- **Perma Stonks** (menu checkbox, default ON): keeps the Stonks powerup status effect active
+  permanently by refreshing it every 3 s via `PlayerStatusEffects::OnPickupTriggered(self, 8)`
+  (RVA `0x448d50`, same call a Stonks pickup makes). Instance chain: MyPlayer static `+0x8` ->
+  `+0x90` PlayerInventory -> `+0x38` PlayerStatusEffects (re-read each refresh, gated on
+  `Potato.isRunning`). Status shows `stonks PERMA`.
+- **Background scanner crash fix**: the heap sweeps (`scan_for_qword`, `scan_heap_two`) now copy
+  with `ReadProcessMemory(GetCurrentProcess(), ...)` instead of a direct `memcpy` after a
+  `VirtualQuery` check. During a stage transition the game could free a region between the check
+  and the copy, faulting in `ucrtbase!memmove` (the overlay imports CRT via UCRT); RPM fails
+  gracefully instead.
 - **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot

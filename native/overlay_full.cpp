@@ -132,10 +132,14 @@ static uintptr_t scan_for_qword(uint64_t needle, F valid, size_t max_region = 0x
         if (priv_rw) {
             size_t off = 0;
             while (off + 8 <= size) {
-                size_t n = std::min(CHUNK, size - off);
-                if (!readable(base + off, n)) break;
-                buf.resize(n);
-                memcpy(buf.data(), (void*)(base + off), n);
+                size_t req = std::min(CHUNK, size - off);
+                buf.resize(req);
+                // ReadProcessMemory (self) fails gracefully if the region was freed/unmapped
+                // concurrently (e.g., stage transition); direct memcpy here crashed the game.
+                SIZE_T got = 0;
+                if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(base + off), buf.data(), req, &got) || got < 8)
+                    break;
+                size_t n = (size_t)got;
                 for (size_t i = 0; i + 8 <= n; i += 8) {
                     if (memcmp(buf.data() + i, &needle, 8) == 0) {
                         uintptr_t cand = base + off + i;
@@ -421,10 +425,14 @@ static void scan_heap_two(uint64_t n1, F1 v1, std::vector<uintptr_t>& o1, size_t
                 done1 = !n1 || o1.size() >= max1;
                 done2 = !n2 || o2.size() >= max2;
                 if (done1 && done2) break;
-                size_t n = std::min(CHUNK, size - off);
-                if (!readable(base + off, n)) break;
-                buf.resize(n);
-                memcpy(buf.data(), (void*)(base + off), n);
+                size_t req = std::min(CHUNK, size - off);
+                buf.resize(req);
+                // ReadProcessMemory (self) instead of memcpy: a region freed concurrently by a
+                // stage transition makes RPM return FALSE instead of faulting in ucrtbase!memmove.
+                SIZE_T got = 0;
+                if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(base + off), buf.data(), req, &got) || got < 8)
+                    break;
+                size_t n = (size_t)got;
                 for (size_t i = 0; i + 8 <= n; i += 8) {
                     uint64_t q = 0;
                     memcpy(&q, buf.data() + i, 8);
@@ -606,6 +614,7 @@ struct Trainer {
     bool  shrine_charge = true;   // every ChargeShrine thinks the player is in range (auto-charges)
     bool  smart_interact = true;  // E priority: free -> affordable paid best->worst -> traders last
     float damage_mult = 10000.0f; // number of +10% damage steps (0 = off, 10000 = AUTO: min steps to kill)
+    bool  perma_stonks = true;    // keep the Stonks powerup effect active permanently
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -661,6 +670,11 @@ struct Trainer {
     uint64_t dmg_hits = 0, dmg_onehit = 0, dmg_boosted = 0;
     double   dmg_last_step = 0.0;
 
+    // perma Stonks bookkeeping
+    uint64_t last_stonks_refresh = 0;
+    int stonks_refreshes = 0;
+    int stonks_log_budget = 10;
+
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
     LONG last_run_gen = 0;
@@ -711,7 +725,7 @@ struct Trainer {
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
         mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
-        mix(&damage_mult, 4);
+        mix(&damage_mult, 4); mix(&perma_stonks, 1);
         return h;
     }
 
@@ -735,21 +749,22 @@ struct Trainer {
             else if (!strcmp(key, "shrine_charge")) shrine_charge = iv != 0;
             else if (!strcmp(key, "smart_interact")) smart_interact = iv != 0;
             else if (!strcmp(key, "damage_mult")) damage_mult = fminf(10000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "perma_stonks")) perma_stonks = iv != 0;
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                 damage_mult);
+                 damage_mult, perma_stonks ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                damage_mult);
+                damage_mult, perma_stonks ? 1 : 0);
         fclose(f);
     }
 
@@ -1747,6 +1762,7 @@ struct Trainer {
             bool is_chest = chest_klass && k == chest_klass;
             bool is_trader = shady_klass && k == shady_klass;
             bool is_microwave = microwave_klass && k == microwave_klass;
+            bool is_special = false;
 
             if (is_chest) {
                 int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
@@ -1771,17 +1787,17 @@ struct Trainer {
                 if (!can) continue;
                 bool is_menu = false;
                 for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
-                bool is_special = false;
                 for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; break; }
                 if (is_special) {
-                    // Boss spawners / portals / crypts / fight triggers: never auto-prioritized by
-                    // smart E (would fire them remotely across the huge interact range). Leave them
-                    // to the game's normal nearest-target selection.
-                    continue;
+                    // Boss spawners / portals / crypts / fight triggers: prioritized BEFORE the
+                    // menu-opening shops/traders (tier 3), but only accepted when the player is
+                    // actually near them (distance cap applied below) so they are never fired
+                    // remotely across the huge interact range.
+                    tier = 2; quality = 0; label = "special";
                 } else if (is_trader) {
-                    tier = 2; quality = 0; label = "trader";
+                    tier = 3; quality = 0; label = "trader";
                 } else if (is_menu) {
-                    tier = 2; quality = 1; label = "menu_shrine";
+                    tier = 3; quality = 1; label = "menu_shrine";
                 } else if (is_microwave) {
                     float price = ((GetPriceFn)(g_ga + Off::MICROWAVE_GETPRICE_RVA))((void*)comp, nullptr);
                     if (!(price == price) || price < 0.0f) continue;
@@ -1801,6 +1817,7 @@ struct Trainer {
             ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
             float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
             float d2 = dx * dx + dy * dy + dz * dz;
+            if (is_special && d2 > 2500.0f) continue; // only when close (<= 50 units), never remote
             bool better = false;
             if (!best_comp) better = true;
             else if (tier < best_tier) better = true;
@@ -1839,6 +1856,34 @@ struct Trainer {
         }
     }
 
+    // ---- perma Stonks --------------------------------------------------------
+    // Stonks powerup = temporary status effect (all enemy kills give gold directly). Refresh it
+    // before it expires by calling PlayerStatusEffects.OnPickupTriggered(self, EPickup.Stonks=8)
+    // (the same call a Stonks pickup makes). Instance chain: MyPlayer static+8 -> +0x90
+    // PlayerInventory -> +0x38 PlayerStatusEffects (re-read every time; new runs/new objects).
+    void apply_perma_stonks(uint64_t now) {
+        if (!perma_stonks || !g_ga) return;
+        if (!potato_static || rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) == 0) return;
+        if (now - last_stonks_refresh < 3000) return;
+        last_stonks_refresh = now;
+        uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+        char nm[64];
+        if (!mpk || !klass_name(mpk, nm, sizeof(nm)) || strcmp(nm, "MyPlayer") != 0) return;
+        uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+        uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+        uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+        uintptr_t pse = inv ? rd<uintptr_t>(inv + Off::PLAYER_STATUS_EFFECTS_OFF) : 0;
+        if (!pse || !rd<uintptr_t>(pse + Off::OBJ_CACHED_PTR)) return;
+        if (!klass_name(rd<uintptr_t>(pse), nm, sizeof(nm)) || strcmp(nm, "PlayerStatusEffects") != 0) return;
+        typedef void (__fastcall* OnPickupTriggeredFn)(void*, int);
+        ((OnPickupTriggeredFn)(g_ga + Off::PLAYER_STATUS_ON_PICKUP_TRIGGERED_RVA))((void*)pse, Off::EPICKUP_STONKS);
+        stonks_refreshes++;
+        if (stonks_log_budget > 0) {
+            stonks_log_budget--;
+            log_line("perma stonks: refreshed via OnPickupTriggered(8) [%d]", stonks_refreshes);
+        }
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
@@ -1854,6 +1899,8 @@ struct Trainer {
                 last_dropped_chest_scan = 0;
                 shrines_forced = 0;
                 last_shrine_force = 0;
+                last_stonks_refresh = 0;
+                stonks_refreshes = 0;
             }
         }
     }
@@ -1883,6 +1930,7 @@ struct Trainer {
         apply_charge_shrines(now);
         apply_auto_magnet(auto_freebies);
         process_powerup_requests(di_self);
+        apply_perma_stonks(now);
     }
 
     void tick() {
@@ -1939,7 +1987,7 @@ struct Trainer {
         if (dmg_steps_s < 0) dmg_steps_s = 0;
         if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s drops=%d | freebies %s%s | shrines %s%d | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s drops=%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -1949,7 +1997,8 @@ struct Trainer {
                  skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
                  dropped_chests,
                  fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
-                 shrine_charge ? "in-range x" : "off x", shrines_forced, powerups_spawned, in_run ? 1 : 0);
+                 shrine_charge ? "in-range x" : "off x", shrines_forced,
+                 perma_stonks ? "PERMA" : "off", powerups_spawned, in_run ? 1 : 0);
 
         static uint64_t last_status_log = 0;
         if (now - last_status_log >= 3000) {
@@ -2080,6 +2129,7 @@ static void draw_menu() {
     ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests");
     ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
+    ImGui::Checkbox("Perma Stonks (Stonks gold powerup effect never expires)", &g_trainer.perma_stonks);
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerup spawner (spawns at your feet; in-run only)");

@@ -82,6 +82,11 @@ constexpr int EPICKUP_HASTE  = 7;
 constexpr int EPICKUP_STONKS = 8;
 constexpr int EPICKUP_MAGNET = 9;
 constexpr uintptr_t PICKUP_MANAGER_SPAWN_RVA = 0x4DED60; // PickupManager::SpawnPickup
+// Perma Stonks: PlayerStatusEffects::OnPickupTriggered(this, EPickup) applies/refreshes a powerup
+// status effect (Stonks = 8). PlayerStatusEffects = PlayerInventory (+0x38);
+// PlayerInventory = MyPlayer (+0x90).
+constexpr uintptr_t PLAYER_STATUS_EFFECTS_OFF = 0x38;
+constexpr uintptr_t PLAYER_STATUS_ON_PICKUP_TRIGGERED_RVA = 0x448D50; // PlayerStatusEffects::OnPickupTriggered(int ePickup)
 constexpr uintptr_t PICKUP_MANAGER_INSTANCE_STATIC_OFF = 0x08;
 constexpr uintptr_t POOL_MANAGER_SLOT        = 0x2F6F498; // PoolManager class slot
 constexpr uintptr_t POOLMGR_PICKUP_MANAGER_OFF = 0x28;    // PoolManager static -> PickupManager instance
