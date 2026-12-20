@@ -691,6 +691,8 @@ static void queue_powerup_request(int ePickup) {
 // ---------------------------------------------------------------------------
 // Trainer state
 // ---------------------------------------------------------------------------
+static void (__fastcall* oTryInteract)(void*, void*) = nullptr; // original DetectInteractables::TryInteract
+
 struct Trainer {
     bool  god_mode = true;
     float speed = 2.0f;
@@ -707,6 +709,7 @@ struct Trainer {
     bool  bunnyhop = true;        // holding Space jumps again as soon as possible after landing
     bool  free_chests = false;    // chests cost 0 gold (price display 0, no gold deducted on purchase)
     bool  free_interactions = true; // all gold costs 0 (summons, microwaves, shrines, level-up banish/refresh/skip, chests); trader buys stay paid
+    bool  auto_chests = true;     // auto-open affordable chests in range, best quality (corrupt>ghost>normal, free first) to worst
     float enemy_difficulty = 0.0f; // 0 = default/native difficulty (no modification); 1..600 = override EStat.Difficulty %
     float luck = 0.0f;            // 0 = default/native luck (no modification); 1..1000 = override EStat.Luck %
 
@@ -802,6 +805,11 @@ struct Trainer {
     uintptr_t pickup_applied_collider = 0;
     float     pickup_applied_value = 0.0f;
 
+    // auto-open affordable chests bookkeeping
+    uint64_t last_auto_chest = 0;
+    int auto_chests_opened = 0;
+    int auto_chest_log_budget = 40;
+
     // free chests price-counter reset bookkeeping
     uintptr_t money_util_klass = 0;
     uint64_t  last_free_chest_price_reset = 0;
@@ -834,6 +842,7 @@ struct Trainer {
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
+        mix(&auto_chests, 1);
         return h;
     }
 
@@ -861,23 +870,24 @@ struct Trainer {
             else if (!strcmp(key, "bunnyhop")) bunnyhop = iv != 0;
             else if (!strcmp(key, "free_chests")) free_chests = iv != 0;
             else if (!strcmp(key, "free_interactions")) free_interactions = iv != 0;
+            else if (!strcmp(key, "auto_chests")) auto_chests = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0);
+                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0);
+                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0);
         fclose(f);
     }
 
@@ -2082,6 +2092,107 @@ struct Trainer {
         }
     }
 
+    // ---- auto-open affordable chests (same priority as smart E: best -> worst) ----
+    // Scans colliders in the interact range every 1000ms, picks the best chest the same way
+    // select_best_interactable does (free chests first, then paid: corrupt q3 > ghost q2 >
+    // normal q1, nearest on ties) and triggers it through the game's own TryInteract path.
+    void auto_chest_scan(void* di_self, uint64_t now) {
+        if (!auto_chests || !g_ga || !di_self) return;
+        if (now - last_auto_chest < 1000) return;
+        last_auto_chest = now;
+        if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
+        if (!chest_klass) return;
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef void* (__fastcall* GetCompFn)(void*, void*);
+        typedef void  (__fastcall* InitMethodFn)(void*);
+        typedef bool  (__fastcall* CanAffordFn)(void*, void*);
+        uintptr_t mislot = g_ga + Off::GET_COMPONENT_MI_SLOT_RVA;
+        auto mi_valid = [](uintptr_t p) -> bool {
+            if (p < 0x10000 || !readable(p, 0x40)) return false;
+            uintptr_t fn = rd<uintptr_t>(p);
+            return fn && readable(fn, 4);
+        };
+        uintptr_t mi = rd<uintptr_t>(mislot);
+        if (!mi_valid(mi)) {
+            ((InitMethodFn)(g_ga + Off::IL2CPP_INIT_METHOD_RVA))((void*)mislot);
+            mi = rd<uintptr_t>(mislot);
+        }
+        if (!mi_valid(mi)) return;
+        float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        float r2 = radius * radius;
+        uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
+        if (!mask) mask = 0x21200u;
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float ppos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(ppos, tr, nullptr);
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
+        if (!arr || !readable(arr + 0x18, 4)) return;
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) return;
+        size_t arr_bytes = (size_t)len * 8;
+        if (!readable(arr + 0x20, arr_bytes)) return;
+        std::vector<uintptr_t> cols((size_t)len);
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), arr_bytes, &got) ||
+            got < arr_bytes) return;
+
+        uintptr_t best = 0;
+        int best_tier = 99, best_q = -1;
+        float best_d2 = 1e30f;
+        const char* best_label = "";
+        for (int i = 0; i < len; i++) {
+            uintptr_t col = cols[i];
+            if (!col || !readable(col + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
+            if (!go || !readable(go + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(go + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t k = rd<uintptr_t>(comp);
+            if (k != chest_klass) continue;
+            if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
+            int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
+            int tier = 1, q = 1;
+            const char* label = "normal_chest";
+            if (ctype == 2 || ctype == 3) { tier = 0; q = 0; label = "free_chest"; }
+            else {
+                if (!((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)comp, nullptr)) continue;
+                if (ctype == 1) { q = 3; label = "corrupt_chest"; }
+                else if (ctype == 4) { q = 2; label = "ghost_chest"; }
+                else { q = 1; label = "normal_chest"; }
+            }
+            if (unity_obj_dead(comp)) continue;
+            void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)comp, nullptr);
+            if (!ctr) continue;
+            float cpos[3] = { 0.0f, 0.0f, 0.0f };
+            ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+            float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > r2) continue;
+            bool better = false;
+            if (!best) better = true;
+            else if (tier < best_tier) better = true;
+            else if (tier == best_tier) {
+                if (q > best_q) better = true;
+                else if (q == best_q && d2 < best_d2) better = true;
+            }
+            if (better) { best = comp; best_tier = tier; best_q = q; best_d2 = d2; best_label = label; }
+        }
+        if (!best) return;
+        write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best, 8);
+        if (oTryInteract) oTryInteract(di_self, nullptr);
+        auto_chests_opened++;
+        if (auto_chest_log_budget > 0) {
+            auto_chest_log_budget--;
+            log_line("auto chest: opened %s q=%d d2=%.1f [%d]", best_label, best_q, best_d2, auto_chests_opened);
+        }
+    }
+
     // ---- auto-collect Borgars ("burgers") ------------------------------------
     // Borgars are OnCollisionEnter heal pickups (not Pickup components), so the pickup magnet
     // never touches them. We hook Borgar::Update (runs every frame on live, active, enabled
@@ -2145,6 +2256,8 @@ struct Trainer {
                 last_stonks_refresh = 0;
                 stonks_refreshes = 0;
                 burgers_collected = 0;
+                auto_chests_opened = 0;
+                last_auto_chest = 0;
                 memset(g_fb_cache_col, 0, sizeof(g_fb_cache_col));
                 memset(g_fb_cache_ts, 0, sizeof(g_fb_cache_ts));
             }
@@ -2179,6 +2292,7 @@ struct Trainer {
         process_powerup_requests(di_self);
         apply_perma_stonks(now);
         update_borgar_cache(di_self);
+        auto_chest_scan(di_self, now);
     }
 
     void tick() {
@@ -2244,7 +2358,7 @@ struct Trainer {
         if (dmg_steps_s < 0) dmg_steps_s = 0;
         if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -2257,6 +2371,7 @@ struct Trainer {
                  ediff_status,
                  luck_status,
                  free_interactions ? "ON" : "off",
+                 auto_chests_opened,
                  fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
                  shrine_charge ? "in-range x" : "off x", shrines_forced,
                  stonks_status, powerups_spawned, in_run ? 1 : 0);
@@ -2303,7 +2418,6 @@ static LPVOID g_present_target = nullptr;
 static LPVOID g_resize_target = nullptr;
 static LPVOID g_diupdate_target = nullptr;
 static LPVOID g_tryinteract_target = nullptr;
-static void (__fastcall* oTryInteract)(void*, void*) = nullptr;
 static LPVOID g_enemydamage_target = nullptr;
 static void (__fastcall* oEnemyDamage)(void*, void*, void*) = nullptr;
 static LPVOID g_movementtick_target = nullptr;
@@ -2418,6 +2532,7 @@ static void draw_menu() {
     ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
     ImGui::Checkbox("Free chests (price 0, 0 gold deducted on purchase)", &g_trainer.free_chests);
     ImGui::Checkbox("Free interactions (all gold costs 0: summons, microwaves, shrines, level-up; traders still paid)", &g_trainer.free_interactions);
+    ImGui::Checkbox("Auto-open affordable chests (best to worst: corrupt > ghost > normal, free first; same sorting as smart E)", &g_trainer.auto_chests);
     ImGui::SliderFloat("Enemy difficulty  (0 = default, 600% = ~700 enemies)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
     if (g_trainer.enemy_difficulty < 0.5f)
         ImGui::TextDisabled("  0 = game's own difficulty, no modification");
