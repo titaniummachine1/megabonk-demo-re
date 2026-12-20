@@ -1022,43 +1022,67 @@ struct Trainer {
         if (pickup <= 0.0f) { if (pickup_patched) unpatch_pickup(); return; }
         uintptr_t cave = g_ga + Off::PICKUP_CODE_CAVE_RVA;
         if (!pickup_patched) {
-            uint8_t orig_cave[16];
+            uint8_t cur_cave[16];
             if (!readable(cave, 16)) return;
-            memcpy(orig_cave, (void*)cave, 16);
+            memcpy(cur_cave, (void*)cave, 16);
             bool all_cc = true;
-            for (int i = 0; i < 16; i++) if (orig_cave[i] != 0xCC) all_cc = false;
-            if (!all_cc) return; // cave is not free padding; leave game untouched
-            uint8_t origs[2][5];
+            for (int i = 0; i < 16; i++) if (cur_cave[i] != 0xCC) all_cc = false;
+            if (all_cc) {
+                uint8_t origs[2][5];
+                for (int i = 0; i < 2; i++) {
+                    uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                    if (!readable(site, 5)) return;
+                    memcpy(origs[i], (void*)site, 5);
+                    if (origs[i][0] != 0xE8) return;
+                    int32_t rel = 0; memcpy(&rel, origs[i] + 1, 4);
+                    if ((uintptr_t)(site + 5 + rel) != g_ga + Off::PICKUP_GETSTAT_RVA) return;
+                }
+                uint8_t code[16]; fill_pickup_code(code, pickup);
+                if (!write_mem(cave, code, 16, true)) return;
+                int written = 0;
+                for (int i = 0; i < 2; i++) {
+                    uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                    uint8_t patch[5]; patch[0] = 0xE8;
+                    int32_t rel = (int32_t)(cave - (site + 5));
+                    memcpy(patch + 1, &rel, 4);
+                    if (!write_mem(site, patch, 5, true)) {
+                        // revert partial patch
+                        for (int j = 0; j < written; j++)
+                            write_mem(g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[j], origs[j], 5, true);
+                        write_mem(cave, cur_cave, 16, true);
+                        return;
+                    }
+                    written++;
+                }
+                memcpy(pickup_orig, origs, sizeof(origs));
+                memcpy(pickup_cave_orig, cur_cave, 16);
+                pickup_patched = true;
+                pickup_code_value = pickup;
+                return;
+            }
+            // Cave is not CC: maybe a previous overlay instance left our hook installed (e.g.,
+            // rapid hot-swap race). Adopt it if the cave contains our stub and both call sites
+            // still point at the cave; reconstruct the original E8 calls to GetStat.
+            if (cur_cave[0] != 0xB8 || cur_cave[5] != 0x66 || cur_cave[6] != 0x0F ||
+                cur_cave[7] != 0x6E || cur_cave[8] != 0xC0 || cur_cave[9] != 0xC3) return;
+            for (int i = 10; i < 16; i++) if (cur_cave[i] != 0xCC) return;
             for (int i = 0; i < 2; i++) {
                 uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
                 if (!readable(site, 5)) return;
-                memcpy(origs[i], (void*)site, 5);
-                if (origs[i][0] != 0xE8) return;
-                int32_t rel = 0; memcpy(&rel, origs[i] + 1, 4);
-                if ((uintptr_t)(site + 5 + rel) != g_ga + Off::PICKUP_GETSTAT_RVA) return;
+                uint8_t b[5]; memcpy(b, (void*)site, 5);
+                if (b[0] != 0xE8) return;
+                int32_t rel = 0; memcpy(&rel, b + 1, 4);
+                if ((uintptr_t)(site + 5 + rel) != cave) return;
+                int32_t orel = (int32_t)((g_ga + Off::PICKUP_GETSTAT_RVA) - (site + 5));
+                pickup_orig[i][0] = 0xE8; memcpy(pickup_orig[i] + 1, &orel, 4);
             }
-            uint8_t code[16]; fill_pickup_code(code, pickup);
-            if (!write_mem(cave, code, 16, true)) return;
-            int written = 0;
-            for (int i = 0; i < 2; i++) {
-                uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
-                uint8_t patch[5]; patch[0] = 0xE8;
-                int32_t rel = (int32_t)(cave - (site + 5));
-                memcpy(patch + 1, &rel, 4);
-                if (!write_mem(site, patch, 5, true)) {
-                    // revert partial patch
-                    for (int j = 0; j < written; j++)
-                        write_mem(g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[j], origs[j], 5, true);
-                    write_mem(cave, orig_cave, 16, true);
-                    return;
-                }
-                written++;
-            }
-            memcpy(pickup_orig, origs, sizeof(origs));
-            memcpy(pickup_cave_orig, orig_cave, 16);
+            memset(pickup_cave_orig, 0xCC, 16);
+            uint32_t bits = 0; memcpy(&bits, cur_cave + 1, 4);
+            float cur_radius = 0.0f; memcpy(&cur_radius, &bits, 4);
             pickup_patched = true;
-            pickup_code_value = pickup;
-            return;
+            pickup_code_value = cur_radius;
+            log_line("pickup hook adopted from existing patch (radius=%.0f)", cur_radius);
+            // fall through to rewrite the encoded radius if it differs from the current setting
         }
         if (pickup_code_value != pickup) {
             uint8_t code[16]; fill_pickup_code(code, pickup);
@@ -2311,7 +2335,8 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
 }
 
 static void __fastcall hkDIUpdate(void* self, void* method) {
-    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+    bool ext_unload = g_ext_unload_evt && WaitForSingleObject(g_ext_unload_evt, 0) == WAIT_OBJECT_0;
+    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !ext_unload && !g_render_done) {
         init_il2cpp_api();
         if (g_trainer.pause_on_menu) {
             if (g_show_menu && !g_paused_by_menu) {
