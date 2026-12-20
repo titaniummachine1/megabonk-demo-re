@@ -78,6 +78,12 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   gifts, boomboxes (when unused), cage keys, unlock pedestals (weapon/tome/item), cages when a
   key is held, and monster-drop chests (`OpenChest`). Verified live: 72 pickups on a new run
   (pots, Moai shrines, magnet shrines).
+- **Quest/stats accounting for auto-collect**: `DetectInteractables::TryInteract` fires the static
+  `Action<BaseInteractable,bool>` event (DetectInteractables static field 0 at `[klass+0xB8]`)
+  after every E interaction; the quest/stat trackers (Pots, Magnet Shrines, Moais, Boomboxes, ...)
+  subscribe to it. Auto-collect's direct virtual `Interact` calls now invoke the same event with
+  the interactable and `Interact()`'s bool result, so auto-broken pots and auto-activated shrines
+  count toward quests/stats exactly like manual E interactions.
 - **Monster-drop chests** (`OpenChest`, trigger-based chests dropped by enemies, included in
   auto-collect / `F9`): a throttled background heap sweep finds live `OpenChest` instances; the
   main thread waits out the 0.6 s drop delay (`readyForPickupTime` vs `MyTime.time`) and grants

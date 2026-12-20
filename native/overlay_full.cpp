@@ -622,6 +622,7 @@ struct Trainer {
     uint64_t last_freebie_class_scan = 0;
     int freebies_collected = 0;
     int freebie_log_budget = 40;
+    int interact_event_log_budget = 20;
 
     // monster-drop chest auto-open bookkeeping
     uintptr_t openchest_klass = 0;
@@ -1208,6 +1209,29 @@ struct Trainer {
         freebie_recent_i++;
     }
 
+    // Replicate the static DetectInteractables event (Action<BaseInteractable,bool>) that
+    // TryInteract invokes after every normal E interaction. Quest/stats trackers (Pots, Moais,
+    // Magnet Shrines, Boomboxes, ...) subscribe to it, so direct Interact() calls from the
+    // auto-collect scanner must fire it too or those counters stay 0.
+    void notify_interact(uintptr_t comp, bool ok) {
+        if (!g_ga) return;
+        if (!di_klass) di_klass = resolve_class(Off::SLOT_DETECT_INTERACTABLES, "DetectInteractables");
+        if (!di_klass) return;
+        uintptr_t st = rd<uintptr_t>(di_klass + Off::KLASS_STATIC_FIELDS);
+        uintptr_t del = st ? rd<uintptr_t>(st) : 0;
+        if (!del || !readable(del + 0x48, 8)) return;
+        uintptr_t fn = rd<uintptr_t>(del + 0x18);
+        void* rcx = (void*)rd<uintptr_t>(del + 0x40);
+        void* r9 = (void*)rd<uintptr_t>(del + 0x28);
+        if (!fn || !readable(fn, 4)) return;
+        typedef void (__fastcall* InteractEvtFn)(void*, void*, uint8_t, void*);
+        ((InteractEvtFn)fn)(rcx, (void*)comp, ok ? (uint8_t)1 : (uint8_t)0, r9);
+        if (interact_event_log_budget > 0) {
+            interact_event_log_budget--;
+            log_line("interact event fired: 0x%llx ok=%d", (unsigned long long)comp, ok ? 1 : 0);
+        }
+    }
+
     // Scan colliders around the player (same call FixedUpdate makes) and call virtual CanInteract +
     // Interact on whitelisted free classes. Main thread only.
     void auto_freebies_scan(void* di_self, uint64_t now) {
@@ -1300,7 +1324,8 @@ struct Trainer {
             if (!fn || !readable(fn, 4)) continue;
 
             freebie_recent_add(comp);
-            ((InteractFn)fn)((void*)comp, (void*)info);
+            bool interacted = ((InteractFn)fn)((void*)comp, (void*)info);
+            notify_interact(comp, interacted);
             if (is_pot) pots_done++;
             done++;
             freebies_collected++;
