@@ -68,6 +68,29 @@ constexpr uintptr_t LAYERMASK_NAMETOLAYER_RVA     = 0x22ACDD0; // UnityEngine.La
 constexpr uintptr_t IGNORE_LAYER_COLLISION_RVA    = 0x2327610; // UnityEngine.Physics::IgnoreLayerCollision(int, int, bool, mi)
 constexpr uintptr_t IL2CPP_STRING_NEW_RVA         = 0x2C4580;  // il2cpp_string_new(const char*) export
 
+// Powerups: EPickup ids 2..9 = Health, Nuke (Atomic Bomb), Time (Time Freeze), Shield, Rage
+// (purple lightning: damage + attack speed), Haste (speed), Stonks (gold), Magnet (all XP).
+// PickupManager::SpawnPickup(this, ePickup, &pos, value, scatter, delay) instantiates the generic
+// powerup prefab at pos (delay 0 = ready immediately). PickupManager.Instance = [klass+0xB8]+0x8
+// (fallback: PoolManager static block +0x28).
+constexpr int EPICKUP_HEALTH = 2;
+constexpr int EPICKUP_NUKE   = 3;
+constexpr int EPICKUP_TIME   = 4;
+constexpr int EPICKUP_SHIELD = 5;
+constexpr int EPICKUP_RAGE   = 6;
+constexpr int EPICKUP_HASTE  = 7;
+constexpr int EPICKUP_STONKS = 8;
+constexpr int EPICKUP_MAGNET = 9;
+constexpr uintptr_t PICKUP_MANAGER_SPAWN_RVA = 0x4DED60; // PickupManager::SpawnPickup
+constexpr uintptr_t PICKUP_MANAGER_INSTANCE_STATIC_OFF = 0x08;
+constexpr uintptr_t POOL_MANAGER_SLOT        = 0x2F6F498; // PoolManager class slot
+constexpr uintptr_t POOLMGR_PICKUP_MANAGER_OFF = 0x28;    // PoolManager static -> PickupManager instance
+
+// Powerup auto-pickup ("magnet"): Pickup::OnTriggerStay has a distance gate (dist^2 <= 16 -> 4 units)
+// for non-XP/Gold pickups (ignoreMagnetMultiplier==1: powerups, health, silver). NOP the 2-byte
+// `72 18` (jb +0x18) at RVA 0x4D7398 so the big DetectPickups sphere pulls powerups just like XP.
+constexpr uintptr_t PICKUP_OTSTAY_JB_RVA = 0x4D7398;
+
 // Verified Interact RVAs of the free / auto-collectable interactable classes (full 1.0.69).
 constexpr uintptr_t POT_INTERACT_RVA            = 0x472340; // Assets.Scripts.Inventory__Items__Pickups.Interactables.InteractablePot
 constexpr uintptr_t BANANARANG_INTERACT_RVA     = 0x4C4ED0; // InteractableBananarang

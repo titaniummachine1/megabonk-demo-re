@@ -570,6 +570,28 @@ static DWORD WINAPI scanner_thread(LPVOID) {
 }
 
 // ---------------------------------------------------------------------------
+// Powerup spawn request queue: menu buttons run on the render thread, spawning happens on the
+// game's main thread inside the DetectInteractables::Update hook (Unity API safe).
+// ---------------------------------------------------------------------------
+static int g_pu_queue[64];
+static volatile LONG g_pu_head = 0;
+static volatile LONG g_pu_tail = 0;
+static volatile LONG g_in_run_flag = 0;
+
+static void queue_powerup_request(int ePickup) {
+    if (!InterlockedCompareExchange(&g_in_run_flag, 0, 0)) {
+        log_line("powerup spawn ignored: not in a run");
+        return;
+    }
+    LONG t = InterlockedCompareExchange(&g_pu_tail, 0, 0);
+    LONG h = InterlockedCompareExchange(&g_pu_head, 0, 0);
+    if (t - h >= 64) return;
+    g_pu_queue[t & 63] = ePickup;
+    InterlockedIncrement(&g_pu_tail);
+    log_line("powerup spawn requested: EPickup %d", ePickup);
+}
+
+// ---------------------------------------------------------------------------
 // Trainer state
 // ---------------------------------------------------------------------------
 struct Trainer {
@@ -615,6 +637,12 @@ struct Trainer {
     uint64_t last_shrine_force = 0;
     int shrines_forced = 0;
     int shrine_log_budget = 40;
+
+    // powerup auto-pickup magnet + spawner bookkeeping
+    bool      auto_magnet_patched = false;
+    uint8_t   auto_magnet_orig[2] = {};
+    uintptr_t pickup_mgr_klass = 0;
+    int powerups_spawned = 0;
 
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
@@ -1452,6 +1480,116 @@ struct Trainer {
         }
     }
 
+    // ---- powerup auto-pickup magnet ------------------------------------------
+    // Pickup::OnTriggerStay ignores non-XP/Gold pickups farther than 4 units (dist^2 > 16) even
+    // when they overlap the player's huge DetectPickups sphere. NOP the `72 18` (jb) so powerups,
+    // health and silver get pulled exactly like XP/gold within the pickup radius.
+    void apply_auto_magnet(bool on) {
+        if (!g_ga) return;
+        uintptr_t site = g_ga + Off::PICKUP_OTSTAY_JB_RVA;
+        if (on) {
+            if (auto_magnet_patched) return;
+            if (!readable(site, 2)) return;
+            uint8_t b[2];
+            memcpy(b, (void*)site, 2);
+            if (b[0] == 0x90 && b[1] == 0x90) {
+                // already patched (leftover from a previous overlay instance): adopt
+                auto_magnet_orig[0] = 0x72;
+                auto_magnet_orig[1] = 0x18;
+                auto_magnet_patched = true;
+                return;
+            }
+            if (b[0] != 0x72 || b[1] != 0x18) return; // unexpected code, leave untouched
+            uint8_t nop[2] = { 0x90, 0x90 };
+            if (write_mem(site, nop, 2, true)) {
+                auto_magnet_orig[0] = b[0];
+                auto_magnet_orig[1] = b[1];
+                auto_magnet_patched = true;
+                log_line("powerup magnet: OnTriggerStay distance gate NOPed (powerups pulled like XP)");
+            }
+        } else if (auto_magnet_patched) {
+            write_mem(site, auto_magnet_orig, 2, true);
+            auto_magnet_patched = false;
+            log_line("powerup magnet: OnTriggerStay distance gate restored");
+        }
+    }
+
+    void restore_auto_magnet_on_shutdown() {
+        if (auto_magnet_patched && g_ga) {
+            write_mem(g_ga + Off::PICKUP_OTSTAY_JB_RVA, auto_magnet_orig, 2, true);
+            auto_magnet_patched = false;
+        }
+    }
+
+    // ---- powerup spawner (main thread) ---------------------------------------
+    uintptr_t find_pickup_manager() {
+        if (!pickup_mgr_klass) pickup_mgr_klass = il2cpp_class("", "PickupManager");
+        if (pickup_mgr_klass) {
+            uintptr_t st = rd<uintptr_t>(pickup_mgr_klass + Off::KLASS_STATIC_FIELDS);
+            if (st) {
+                uintptr_t cand = rd<uintptr_t>(st + Off::PICKUP_MANAGER_INSTANCE_STATIC_OFF);
+                if (cand && rd<uintptr_t>(cand) == pickup_mgr_klass &&
+                    rd<uintptr_t>(cand + Off::OBJ_CACHED_PTR) != 0)
+                    return cand;
+            }
+        }
+        // fallback: PoolManager static block -> PickupManager instance
+        uintptr_t pool_k = resolve_class(Off::POOL_MANAGER_SLOT, "PoolManager");
+        if (pool_k) {
+            uintptr_t st = rd<uintptr_t>(pool_k + Off::KLASS_STATIC_FIELDS);
+            if (st) {
+                uintptr_t cand = rd<uintptr_t>(st + Off::POOLMGR_PICKUP_MANAGER_OFF);
+                char nm[64];
+                if (cand && rd<uintptr_t>(cand + Off::OBJ_CACHED_PTR) != 0 &&
+                    klass_name(rd<uintptr_t>(cand), nm, sizeof(nm)) && strcmp(nm, "PickupManager") == 0)
+                    return cand;
+            }
+        }
+        return 0;
+    }
+
+    void process_powerup_requests(void* di_self) {
+        if (!g_ga || !di_self) return;
+        LONG h = InterlockedCompareExchange(&g_pu_head, 0, 0);
+        LONG t = InterlockedCompareExchange(&g_pu_tail, 0, 0);
+        if (h == t) return;
+
+        uintptr_t pm = find_pickup_manager();
+        if (!pm) {
+            static uint64_t last_log = 0;
+            uint64_t now = GetTickCount64();
+            if (now - last_log > 5000) {
+                last_log = now;
+                log_line("powerup spawn: PickupManager instance not found (dropping %ld requests)", t - h);
+            }
+            InterlockedExchange(&g_pu_head, t);
+            return;
+        }
+
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* SpawnPickupFn)(void*, int, void*, int, uint8_t, float);
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float base_pos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(base_pos, tr, nullptr);
+
+        int done = 0;
+        while (h != t && done < 16) {
+            int etype = g_pu_queue[h & 63];
+            InterlockedIncrement(&g_pu_head);
+            h++;
+            float pos[3] = { base_pos[0], base_pos[1], base_pos[2] };
+            uintptr_t pk = (uintptr_t)((SpawnPickupFn)(g_ga + Off::PICKUP_MANAGER_SPAWN_RVA))(
+                (void*)pm, etype, pos, 0, 0, 0.0f);
+            done++;
+            powerups_spawned++;
+            log_line("powerup spawned: EPickup %d pickup=0x%llx pos=(%.1f,%.1f,%.1f)",
+                     etype, (unsigned long long)pk, pos[0], pos[1], pos[2]);
+            t = InterlockedCompareExchange(&g_pu_tail, 0, 0);
+        }
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
@@ -1494,6 +1632,8 @@ struct Trainer {
         auto_freebies_scan(di_self, now);
         auto_dropped_chests_scan(now);
         apply_charge_shrines(now);
+        apply_auto_magnet(auto_freebies);
+        process_powerup_requests(di_self);
     }
 
     void tick() {
@@ -1538,12 +1678,13 @@ struct Trainer {
         InterlockedExchange(&g_shrine_charge_on, shrine_charge ? 1 : 0);
 
         bool in_run = potato_static && (rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) != 0);
+        InterlockedExchange(&g_in_run_flag, in_run ? 1 : 0);
         char fb_status[48];
         if (auto_freebies) snprintf(fb_status, sizeof(fb_status), "auto x%d", freebies_collected);
         else snprintf(fb_status, sizeof(fb_status), "off");
         const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s drops=%d | freebies %s | shrines %s%d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | chests %s drops=%d | freebies %s%s | shrines %s%d | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -1551,7 +1692,8 @@ struct Trainer {
                  noclip_status,
                  skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
                  dropped_chests,
-                 fb_status, shrine_charge ? "in-range x" : "off x", shrines_forced, in_run ? 1 : 0);
+                 fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
+                 shrine_charge ? "in-range x" : "off x", shrines_forced, powerups_spawned, in_run ? 1 : 0);
 
         static uint64_t last_status_log = 0;
         if (now - last_status_log >= 3000) {
@@ -1563,6 +1705,7 @@ struct Trainer {
     void shutdown() {
         unpatch_damage();
         restore_noclip_on_shutdown();
+        restore_auto_magnet_on_shutdown();
         unpatch_pickup();
         unpatch_chests();
         if (mv_has && mv_addr) {
@@ -1659,6 +1802,28 @@ static void draw_menu() {
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests");
     ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerup spawner (spawns at your feet; in-run only)");
+    if (ImGui::Button("Atomic Bomb (Nuke)")) queue_powerup_request(Off::EPICKUP_NUKE);
+    ImGui::SameLine();
+    if (ImGui::Button("Lightning / Rage (dmg + atk speed)")) queue_powerup_request(Off::EPICKUP_RAGE);
+    ImGui::SameLine();
+    if (ImGui::Button("Haste (speed)")) queue_powerup_request(Off::EPICKUP_HASTE);
+    if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
+        queue_powerup_request(Off::EPICKUP_NUKE);
+        queue_powerup_request(Off::EPICKUP_RAGE);
+        queue_powerup_request(Off::EPICKUP_HASTE);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Time Freeze")) queue_powerup_request(Off::EPICKUP_TIME);
+    ImGui::SameLine();
+    if (ImGui::Button("Shield")) queue_powerup_request(Off::EPICKUP_SHIELD);
+    if (ImGui::Button("Stonks (gold)")) queue_powerup_request(Off::EPICKUP_STONKS);
+    ImGui::SameLine();
+    if (ImGui::Button("Magnet (all XP)")) queue_powerup_request(Off::EPICKUP_MAGNET);
+    ImGui::SameLine();
+    if (ImGui::Button("Health")) queue_powerup_request(Off::EPICKUP_HEALTH);
+    ImGui::TextDisabled("  spawned: %d  |  powerups are pulled in like XP while Auto-collect is on (pickup magnet)", g_trainer.powerups_spawned);
     if (ImGui::Button("Save settings now")) g_trainer.save_settings();
     ImGui::SameLine();
     ImGui::TextDisabled("settings auto-save (F5 = rescan)");

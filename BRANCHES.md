@@ -93,6 +93,20 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   when the player never entered. `ChargeShrine::Update` then fills `chargeProgress` (`+0x60`),
   calls `Complete()` and fires `EncounterWindows::AddEncounter(1)` for the reward offer.
   Verified live: 16 Forest shrines forced in-range, Charge Shrine reward window appeared in ~5 s.
+- **Powerup spawner** (menu buttons, in-run): spawns a chosen powerup pickup at the player's feet
+  via `PickupManager::SpawnPickup(this, ePickup, &pos, 0, scatter=false, delay=0)` (RVA `0x4ded60`,
+  `PickupManager.Instance = [klass+0xB8]+0x8`, fallback PoolManager static `+0x28`). Buttons:
+  Atomic Bomb (Nuke, EPickup 3), Lightning / Rage (6: damage + attack speed), Haste (7: speed),
+  Time Freeze (4), Shield (5), Stonks (8: gold), Magnet (9: all XP), Health (2), plus
+  "Combo: Nuke + Rage + Haste". Requests are queued from the menu render thread and executed on
+  the main thread inside the `DetectInteractables::Update` hook. Verified live: `powerup spawned:
+  EPickup 3 pickup=0x... pos=(feet)` (status `pu N`).
+- **Powerup pickup magnet** (part of Auto-collect / `F9`, default ON): `Pickup::OnTriggerStay` has
+  a 4-unit distance gate (`72 18` jb at RVA `0x4d7398`, `dist^2 <= 16`) for non-XP/Gold pickups
+  (powerups, health, silver) even when they overlap the player's giant `DetectPickups` sphere.
+  The overlay NOPs those 2 bytes while Auto-collect is ON (restored on toggle-off / unload), so
+  powerups inside the pickup radius are pulled in exactly like XP/gold. Status shows
+  `freebies auto +magnet`.
 - **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot
