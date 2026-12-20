@@ -708,6 +708,7 @@ struct Trainer {
     bool  free_chests = false;    // chests cost 0 gold (price display 0, no gold deducted on purchase)
     bool  free_interactions = true; // all gold costs 0 (summons, microwaves, shrines, level-up banish/refresh/skip, chests); trader buys stay paid
     float enemy_difficulty = 0.0f; // 0 = default/native difficulty (no modification); 1..600 = override EStat.Difficulty %
+    float luck = 0.0f;            // 0 = default/native luck (no modification); 1..1000 = override EStat.Luck %
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -832,7 +833,7 @@ struct Trainer {
         mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
-        mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1);
+        mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
         return h;
     }
 
@@ -861,21 +862,22 @@ struct Trainer {
             else if (!strcmp(key, "free_chests")) free_chests = iv != 0;
             else if (!strcmp(key, "free_interactions")) free_interactions = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f freeuse=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, free_interactions ? 1 : 0);
+                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nfree_interactions=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, free_interactions ? 1 : 0);
+                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0);
         fclose(f);
     }
 
@@ -2232,6 +2234,9 @@ struct Trainer {
         char ediff_status[24];
         if (enemy_difficulty >= 0.5f) snprintf(ediff_status, sizeof(ediff_status), "%.0f%%", enemy_difficulty);
         else strcpy(ediff_status, "off");
+        char luck_status[24];
+        if (luck >= 0.5f) snprintf(luck_status, sizeof(luck_status), "%.0f%%", luck);
+        else strcpy(luck_status, "off");
         char dstep_s[40];
         if (dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", dmg_last_step);
         else snprintf(dstep_s, sizeof(dstep_s), "%.4g", dmg_last_step);
@@ -2239,7 +2244,7 @@ struct Trainer {
         if (dmg_steps_s < 0) dmg_steps_s = 0;
         if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s freeuse %s | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -2250,6 +2255,7 @@ struct Trainer {
                  (free_chests || free_interactions) ? " FREE" : "",
                  dropped_chests,
                  ediff_status,
+                 luck_status,
                  free_interactions ? "ON" : "off",
                  fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
                  shrine_charge ? "in-range x" : "off x", shrines_forced,
@@ -2418,6 +2424,11 @@ static void draw_menu() {
     else
         ImGui::TextDisabled("  overrides EStat.Difficulty to %.0f%% (spawn rate/target count + enemy scaling); enemy cap up to %d",
                             g_trainer.enemy_difficulty, 400 + (int)(300.0f * g_trainer.enemy_difficulty / 600.0f + 0.5f));
+    ImGui::SliderFloat("Luck  (0 = default, up to 1000%)", &g_trainer.luck, 0.0f, 1000.0f, "%.0f%%");
+    if (g_trainer.luck < 0.5f)
+        ImGui::TextDisabled("  0 = game's own luck, no modification");
+    else
+        ImGui::TextDisabled("  overrides EStat.Luck to %.0f%%", g_trainer.luck);
     ImGui::Checkbox("Smart E priority: free first -> affordable paid best quality -> traders last", &g_trainer.smart_interact);
     ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests, burgers");
@@ -2800,6 +2811,8 @@ static void __fastcall hkChargeShrineAwake(void* self, void* method) {
 static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
     if (g_trainer.enemy_difficulty > 0.5f && stat == Off::ESTAT_DIFFICULTY_ID)
         return g_trainer.enemy_difficulty * 0.01f;
+    if (g_trainer.luck > 0.5f && stat == Off::ESTAT_LUCK_ID)
+        return g_trainer.luck * 0.01f;
     if (!oGetStatNew) return 0.0f;
     return oGetStatNew(self, stat, a2);
 }

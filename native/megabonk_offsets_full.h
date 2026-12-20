@@ -209,6 +209,7 @@ constexpr uintptr_t MYPLAYER_SLOT_RVA        = 0x2F620F8; // MyPlayer class meta
 constexpr uintptr_t MYPLAYER_INVENTORY_OFF   = 0x90;      // MyPlayer.inventory (PlayerInventory*)
 // Difficulty override (EStat.Difficulty = 0x26 = 38) + enemy cap + free chests hooks.
 constexpr int       ESTAT_DIFFICULTY_ID              = 38;     // EStat.Difficulty (0-based enum value)
+constexpr int       ESTAT_LUCK_ID                    = 30;     // EStat.Luck (0-based enum value)
 constexpr uintptr_t STATS_NEW_GETSTAT_RVA            = 0x445A40; // float PlayerStatsNew::GetStat(this, int stat, mi)
 constexpr uintptr_t ENEMY_MGR_GETMAXENEMIES_RVA      = 0x419D60; // int EnemyManager::GetNumMaxEnemies(this)
 constexpr uintptr_t MONEY_GETCHESTPRICE_RVA          = 0x4697A0; // int MoneyUtility::GetChestPrice(mi)
