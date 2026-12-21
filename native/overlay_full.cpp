@@ -3152,6 +3152,16 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
     int kills = d[10] > d[9] ? d[10] : d[9];
     long long need_sec = 0;
     if (kills > 10000) need_sec = ((long long)kills + 499) / 500;
+    // believable minimum run time from the game's kill-per-minute thresholds (90% caps:
+    // 450 kills by 1min, 1800 by 2min, 9000 by 5min, 45000 by 10min; beyond that <=500 kills/s)
+    if (kills > 450) {
+        long long tmin;
+        if (kills <= 1800) tmin = 120;
+        else if (kills <= 9000) tmin = 300;
+        else if (kills <= 45000) tmin = 600;
+        else tmin = 600 + ((long long)kills - 45000 + 499) / 500;
+        if (tmin > need_sec) need_sec = tmin;
+    }
     if (d[6] > 420) {
         long long need6 = (long long)(d[6] - 420) * 60;
         if (need6 > need_sec) need_sec = need6;
@@ -3204,22 +3214,24 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
             rd<int>(ps + Off::POTATO_MAXKILLS5), rd<int>(ps + Off::POTATO_MAXKILLS10) };
         static const int kMinMark[4] = { 1, 2, 5, 10 };
         double secs = d[2] > 0 ? (double)d[2] : 1.0;
-        double total_min = secs / 60.0;
+        int prev = 0;
         for (int i = 0; i < 4; i++) {
             int v = d[30 + i];
             if (v < 0) v = 0;
             if (v > kills) v = kills;
             if (km[i] > 0) {
-                int lim = (int)((long long)km[i] * 3 / 4);
+                int lim = (int)((long long)km[i] * 9 / 10); // stay under 90% of threshold
                 if (v > lim) v = lim;
             }
-            // progressive ramp: cumulative kills at minute mark ~= overall rate * mark (+25% slack)
-            double frac = total_min > 0.0 ? (double)kMinMark[i] / total_min : 1.0;
+            // smooth cumulative curve: kills * time_fraction * 0.92 (looks like steady farming,
+            // never pinned at exact threshold caps)
+            double frac = ((double)kMinMark[i] * 60.0) / secs;
             if (frac > 1.0) frac = 1.0;
-            int climb = (int)((double)kills * frac * 1.25) + 10;
-            if (v > climb) v = climb;
-            if (i > 0 && v < d[30 + i - 1]) v = d[30 + i - 1];
+            int target = (int)((double)kills * frac * 0.92 + 0.5);
+            if (v > target) v = target;
+            if (v < prev) v = prev;
             d[30 + i] = v;
+            prev = v;
         }
     }
     // 4) Hard guarantee: rebuild the uploaded 15-stat block (details[41..55]) from the game's
