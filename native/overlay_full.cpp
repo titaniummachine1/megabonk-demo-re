@@ -810,6 +810,7 @@ struct Trainer {
     bool  spoofer = true;         // make uploaded data believable: natural Difficulty/Luck stats (sliders only affect gameplay consumers), clean Potato telemetry/flags
     float enemy_difficulty = 0.0f; // 0 = default/native difficulty (no modification); 1..600 = override EStat.Difficulty %
     float luck = 0.0f;            // 0 = default/native luck (no modification); 1..1000 = override EStat.Luck %
+    int   max_enemies = 0;        // 0 = natural cap from EnemyManager::GetNumMaxEnemies; 1..1000 = direct cap override (independent of difficulty)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -968,6 +969,7 @@ struct Trainer {
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
+        mix(&max_enemies, 4);
         mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1);
         mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
         mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
@@ -1004,6 +1006,7 @@ struct Trainer {
             else if (!strcmp(key, "spoofer")) spoofer = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "max_enemies")) max_enemies = (int)fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_dmg_pct")) stat_dmg_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_aspd_pct")) stat_aspd_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_crit_pct")) stat_crit_pct = fminf(100.0f, fmaxf(0.0f, roundf(fv)));
@@ -1015,10 +1018,10 @@ struct Trainer {
             else if (!strcmp(key, "stat_proj")) stat_proj = fminf(30.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d blocklb=%d spoofer=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f maxen=%d luck=%.0f freeuse=%d autochest=%d blocklb=%d spoofer=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
+                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, max_enemies, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                  block_uploads ? 1 : 0, spoofer ? 1 : 0);
         log_line("settings stats loaded: dmg=%.0f aspd=%.0f crit=%.0f critdmg=%.0f move=%.0f ls=%.0f xp=%.0f gold=%.0f proj=%.0f (0=natural)",
                  stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
@@ -1028,10 +1031,10 @@ struct Trainer {
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nmax_enemies=%d\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
+                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, max_enemies, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                 block_uploads ? 1 : 0, spoofer ? 1 : 0,
                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                 stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj);
@@ -2694,6 +2697,9 @@ struct Trainer {
         char ediff_status[24];
         if (enemy_difficulty >= 0.5f) snprintf(ediff_status, sizeof(ediff_status), "%.0f%%", enemy_difficulty);
         else strcpy(ediff_status, "off");
+        char maxen_status[24];
+        if (max_enemies > 0) snprintf(maxen_status, sizeof(maxen_status), "%d", max_enemies);
+        else strcpy(maxen_status, "natural");
         char luck_status[24];
         if (luck >= 0.5f) snprintf(luck_status, sizeof(luck_status), "%.0f%%", luck);
         else strcpy(luck_status, "off");
@@ -2704,7 +2710,7 @@ struct Trainer {
         if (dmg_steps_s < 0) dmg_steps_s = 0;
         if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s spoof %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s maxen %s luck %s freeuse %s spoof %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -2715,6 +2721,7 @@ struct Trainer {
                  (free_chests || free_interactions) ? " FREE" : "",
                  dropped_chests,
                  ediff_status,
+                 maxen_status,
                  luck_status,
                  free_interactions ? "ON" : "off",
                  spoofer ? "ON" : "off",
@@ -3151,12 +3158,23 @@ static void draw_menu() {
     ImGui::Checkbox("Free interactions (all gold costs 0: summons, microwaves, shrines, level-up; traders still paid)", &g_trainer.free_interactions);
     ImGui::Checkbox("Spoofer (believable leaderboard data: natural Difficulty/Luck stats, clean telemetry + no Potato cheat flags)", &g_trainer.spoofer);
     ImGui::Checkbox("Auto-open affordable chests (best to worst: corrupt > ghost > normal, free first; same sorting as smart E)", &g_trainer.auto_chests);
-    ImGui::SliderFloat("Enemy difficulty  (0 = default, 600% = ~700 enemies)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
+    ImGui::SliderFloat("Enemy difficulty  (0 = default; affects Difficulty stat only)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
     if (g_trainer.enemy_difficulty < 0.5f)
         ImGui::TextDisabled("  0 = game's own difficulty, no modification");
     else
-        ImGui::TextDisabled("  gameplay sees %.0f%% (spawn rate/target count + enemy scaling, cap up to %d); your real stat stays natural in stats/leaderboard",
-                            g_trainer.enemy_difficulty, 400 + (int)(300.0f * g_trainer.enemy_difficulty / 600.0f + 0.5f));
+        ImGui::TextDisabled("  gameplay consumers see %.0f%% (spawn rate/target count + enemy scaling); your real stat stays natural in stats/leaderboard",
+                            g_trainer.enemy_difficulty);
+    {
+        int max_en = g_trainer.max_enemies;
+        if (max_en < 0) max_en = 0;
+        if (max_en > 1000) max_en = 1000;
+        if (ImGui::SliderInt("Max enemies cap  (0 = game's own cap)", &max_en, 0, 1000, max_en <= 0 ? "game's own" : "%d"))
+            g_trainer.max_enemies = max_en;
+        if (g_trainer.max_enemies <= 0)
+            ImGui::TextDisabled("  0 = EnemyManager::GetNumMaxEnemies untouched (the game controls its own cap)");
+        else
+            ImGui::TextDisabled("  EnemyManager::GetNumMaxEnemies forced to %d (completely separate from enemy difficulty)", g_trainer.max_enemies);
+    }
     ImGui::SliderFloat("Luck  (0 = default, up to 1000%)", &g_trainer.luck, 0.0f, 1000.0f, "%.0f%%");
     if (g_trainer.luck < 0.5f)
         ImGui::TextDisabled("  0 = game's own luck, no modification");
@@ -3904,16 +3922,11 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
 
 static int __fastcall hkEnemyGetNumMaxEnemies(void* self, void* a2) {
     int orig = oGetNumMaxEnemies ? oGetNumMaxEnemies(self, a2) : 400;
-    if (!g_ga || !g_guard_ok || !g_trainer.enemy_difficulty) return orig;
-    if (g_trainer.enemy_difficulty > 0.5f) {
-        float pct = g_trainer.enemy_difficulty;
-        if (pct > 600.0f) pct = 600.0f;
-        int cap = 400 + (int)(300.0f * pct / 600.0f + 0.5f);
-        if (cap < orig) cap = orig;
-        if (cap > 700) cap = 700;
-        return cap;
-    }
-    return orig;
+    if (!g_ga || !g_guard_ok) return orig;
+    int cap = g_trainer.max_enemies;
+    if (cap <= 0) return orig; // 0 = natural cap controlled by the game
+    if (cap > 1000) cap = 1000;
+    return cap;
 }
 
 // ---- free chests (0 gold) ---------------------------------------------------
