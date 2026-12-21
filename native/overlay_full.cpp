@@ -934,6 +934,10 @@ struct Trainer {
     uint64_t spawn_toast_until = 0;
     struct SpawnEntry { void* obj; int id; char name[96]; };
     std::vector<SpawnEntry> give_items, give_weapons, give_tomes, summon_enemies;
+    // Favorites: kind 0 item, 1 weapon, 2 tome, 3 powerup, 4 enemy (right-click toggles)
+    struct FavEntry { int kind; int id; char name[96]; };
+    std::vector<FavEntry> favorites;
+    char fav_search[64] = "";
     uintptr_t spawn_lists_sig = 0;
     bool spawn_lists_built = false;
 
@@ -2836,13 +2840,61 @@ static int fuzzy_score(const char* query, const char* text) {
     return query[qi] ? 0 : score;
 }
 
+static bool fav_has(int kind, int id) {
+    for (const auto& e : g_trainer.favorites)
+        if (e.kind == kind && e.id == id) return true;
+    return false;
+}
+static bool fav_toggle(int kind, int id, const char* name) {
+    auto& fav = g_trainer.favorites;
+    for (size_t i = 0; i < fav.size(); i++) {
+        if (fav[i].kind == kind && fav[i].id == id) {
+            fav.erase(fav.begin() + i);
+            return false;
+        }
+    }
+    Trainer::FavEntry e{};
+    e.kind = kind;
+    e.id = id;
+    strncpy(e.name, name ? name : "", sizeof(e.name) - 1);
+    fav.push_back(e);
+    return true;
+}
+
+struct PwDef { int id; const char* name; };
+static const PwDef kPwDefs[] = {
+    { Off::EPICKUP_NUKE,   "Atomic Bomb (Nuke)" },
+    { Off::EPICKUP_RAGE,   "Lightning / Rage" },
+    { Off::EPICKUP_HASTE,  "Haste" },
+    { Off::EPICKUP_TIME,   "Time Freeze" },
+    { Off::EPICKUP_SHIELD, "Shield" },
+    { Off::EPICKUP_STONKS, "Stonks (gold)" },
+    { Off::EPICKUP_MAGNET, "Magnet (all XP)" },
+    { Off::EPICKUP_HEALTH, "Health" },
+};
+
+static void fav_powerup_button(const PwDef& p) {
+    bool star = fav_has(3, p.id);
+    char label[96];
+    snprintf(label, sizeof(label), "%s%s", star ? "* " : "", p.name);
+    if (ImGui::Button(label)) queue_powerup_request(p.id);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) fav_toggle(3, p.id, p.name);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Left click: summon  |  Right click: toggle favorite");
+}
+
+static Trainer::SpawnEntry* give_find(std::vector<Trainer::SpawnEntry>& v, int id) {
+    for (auto& e : v) if (e.id == id) return &e;
+    return nullptr;
+}
+
 static void draw_spawn_menu() {
     ImGui::SetNextWindowPos(ImVec2(600, 50), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(560, 720), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(600, 760), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Spawn / Give  [separate window]", &g_trainer.show_spawn_menu)) {
         ImGui::End();
         return;
     }
+    ImGui::TextDisabled("Right-click any entry to add/remove it in the Favorites tab (Give and Summon kept separately).");
     if (ImGui::BeginTabBar("##spawn_tabs")) {
         if (ImGui::BeginTabItem("Give")) {
             static const char* kKinds[3] = { "Items", "Weapons", "Tomes" };
@@ -2870,14 +2922,17 @@ static void draw_spawn_menu() {
                 return a.idx < b.idx;
             });
             ImGui::TextDisabled("%d / %d entries", (int)hits.size(), (int)list->size());
-            ImGui::BeginChild("##give_list", ImVec2(0, 560), true);
+            ImGui::BeginChild("##give_list", ImVec2(0, 580), true);
             for (size_t hi = 0; hi < hits.size() && hi < 400; hi++) {
                 const auto& e = (*list)[hits[hi].idx];
                 ImGui::PushID(hits[hi].idx);
-                char label[160];
-                snprintf(label, sizeof(label), "%s  (id %d)", e.name, e.id);
-                ImGui::Selectable(label, false, ImGuiSelectableFlags_AllowDoubleClick);
-                ImGui::SameLine(ImGui::GetWindowWidth() - 70);
+                bool fav = fav_has(g_trainer.give_kind, e.id);
+                char label[192];
+                snprintf(label, sizeof(label), "%s%s  (id %d)", fav ? "* " : "", e.name, e.id);
+                ImGui::Selectable(label, false, 0, ImVec2(ImGui::GetWindowWidth() - 80, 0));
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) fav_toggle(g_trainer.give_kind, e.id, e.name);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click: toggle favorite");
+                ImGui::SameLine(ImGui::GetWindowWidth() - 72);
                 if (ImGui::SmallButton("Give")) {
                     queue_give_request(g_trainer.give_kind == 0 ? GIVE_ITEM :
                                        (g_trainer.give_kind == 1 ? GIVE_WEAPON : GIVE_TOME), e.obj, e.id);
@@ -2894,40 +2949,34 @@ static void draw_spawn_menu() {
         if (ImGui::BeginTabItem("Summon")) {
             ImGui::InputTextWithHint("##summon_search", "Fuzzy search (powerups / entities)...", g_trainer.summon_search, sizeof(g_trainer.summon_search));
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerups (spawn at your feet; in-run only)");
-            if (ImGui::Button("Atomic Bomb (Nuke)")) queue_powerup_request(Off::EPICKUP_NUKE);
-            ImGui::SameLine();
-            if (ImGui::Button("Lightning / Rage")) queue_powerup_request(Off::EPICKUP_RAGE);
-            ImGui::SameLine();
-            if (ImGui::Button("Haste")) queue_powerup_request(Off::EPICKUP_HASTE);
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerups (spawn at your feet; in-run only)  [right-click = favorite]");
+            for (int i = 0; i < (int)(sizeof(kPwDefs) / sizeof(kPwDefs[0])); i++) {
+                if (i % 3) ImGui::SameLine();
+                fav_powerup_button(kPwDefs[i]);
+            }
             if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
                 queue_powerup_request(Off::EPICKUP_NUKE);
                 queue_powerup_request(Off::EPICKUP_RAGE);
                 queue_powerup_request(Off::EPICKUP_HASTE);
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Time Freeze")) queue_powerup_request(Off::EPICKUP_TIME);
-            ImGui::SameLine();
-            if (ImGui::Button("Shield")) queue_powerup_request(Off::EPICKUP_SHIELD);
-            if (ImGui::Button("Stonks (gold)")) queue_powerup_request(Off::EPICKUP_STONKS);
-            ImGui::SameLine();
-            if (ImGui::Button("Magnet (all XP)")) queue_powerup_request(Off::EPICKUP_MAGNET);
-            ImGui::SameLine();
-            if (ImGui::Button("Health")) queue_powerup_request(Off::EPICKUP_HEALTH);
             ImGui::TextDisabled("  spawned: %d", g_trainer.powerups_spawned);
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Entities");
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Entities (right-click an entry to favorite)");
             if (g_trainer.summon_enemies.empty()) {
                 ImGui::TextDisabled("  Enemy registry not loaded yet (open in a run). Enemy/chest summoning: next update (needs pool spawn pipeline).");
             } else {
-                ImGui::BeginChild("##enemy_list", ImVec2(0, 420), true);
+                ImGui::BeginChild("##enemy_list", ImVec2(0, 460), true);
                 int shown = 0;
                 for (int i = 0; i < (int)g_trainer.summon_enemies.size() && shown < 300; i++) {
                     const auto& e = g_trainer.summon_enemies[i];
                     if (fuzzy_score(g_trainer.summon_search, e.name) <= 0) continue;
                     ImGui::PushID(10000 + i);
-                    ImGui::TextDisabled("%s (id %d)", e.name, e.id);
-                    ImGui::SameLine(ImGui::GetWindowWidth() - 90);
+                    bool fav = fav_has(4, e.id);
+                    char label[160];
+                    snprintf(label, sizeof(label), "%s%s (id %d)", fav ? "* " : "", e.name, e.id);
+                    ImGui::Selectable(label, false, 0, ImVec2(ImGui::GetWindowWidth() - 100, 0));
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) fav_toggle(4, e.id, e.name);
+                    ImGui::SameLine(ImGui::GetWindowWidth() - 92);
                     ImGui::BeginDisabled();
                     ImGui::SmallButton("Spawn (soon)");
                     ImGui::EndDisabled();
@@ -2936,6 +2985,70 @@ static void draw_spawn_menu() {
                 }
                 ImGui::EndChild();
             }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Favorites")) {
+            ImGui::InputTextWithHint("##fav_search", "Fuzzy search favorites...", g_trainer.fav_search, sizeof(g_trainer.fav_search));
+            static const char* kKindNames[5] = { "Item", "Weapon", "Tome", "Powerup", "Enemy" };
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Favorite Gives");
+            int give_favs = 0;
+            for (int i = 0; i < (int)g_trainer.favorites.size(); i++) {
+                auto& f = g_trainer.favorites[i];
+                if (f.kind > 2) continue;
+                if (fuzzy_score(g_trainer.fav_search, f.name) <= 0 && fuzzy_score(g_trainer.fav_search, kKindNames[f.kind]) <= 0) continue;
+                give_favs++;
+                ImGui::PushID(i);
+                char label[192];
+                snprintf(label, sizeof(label), "* [%s] %s (id %d)", kKindNames[f.kind], f.name, f.id);
+                ImGui::Selectable(label, false, 0, ImVec2(ImGui::GetWindowWidth() - 120, 0));
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { fav_toggle(f.kind, f.id, f.name); ImGui::PopID(); i--; continue; }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click: remove favorite");
+                ImGui::SameLine(ImGui::GetWindowWidth() - 110);
+                auto* listp = f.kind == 0 ? &g_trainer.give_items : (f.kind == 1 ? &g_trainer.give_weapons : &g_trainer.give_tomes);
+                Trainer::SpawnEntry* ent = give_find(*listp, f.id);
+                if (ent) {
+                    if (ImGui::SmallButton("Give")) {
+                        queue_give_request(f.kind == 0 ? GIVE_ITEM : (f.kind == 1 ? GIVE_WEAPON : GIVE_TOME), ent->obj, f.id);
+                    }
+                } else {
+                    ImGui::BeginDisabled();
+                    ImGui::SmallButton("Give");
+                    ImGui::EndDisabled();
+                }
+                ImGui::PopID();
+            }
+            if (!give_favs) ImGui::TextDisabled("  (none yet - right-click an entry in the Give tab)");
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Favorite Summons");
+            int summon_favs = 0;
+            for (size_t i = 0; i < g_trainer.favorites.size(); ) {
+                auto& f = g_trainer.favorites[i];
+                if (f.kind < 3) { i++; continue; }
+                if (fuzzy_score(g_trainer.fav_search, f.name) <= 0 && fuzzy_score(g_trainer.fav_search, kKindNames[f.kind]) <= 0) { i++; continue; }
+                summon_favs++;
+                ImGui::PushID((int)i + 50000);
+                if (f.kind == 3) {
+                    char label[128];
+                    snprintf(label, sizeof(label), "* %s", f.name);
+                    if (ImGui::Button(label)) queue_powerup_request(f.id);
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { fav_toggle(f.kind, f.id, f.name); ImGui::PopID(); continue; }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Left click: summon  |  Right click: remove favorite");
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(Powerup)");
+                } else {
+                    char label[160];
+                    snprintf(label, sizeof(label), "* %s (id %d)  [Enemy - spawn soon]", f.name, f.id);
+                    ImGui::Selectable(label, false, 0, ImVec2(ImGui::GetWindowWidth() - 10, 0));
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { fav_toggle(f.kind, f.id, f.name); ImGui::PopID(); continue; }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click: remove favorite");
+                }
+                ImGui::PopID();
+                i++;
+            }
+            if (!summon_favs) ImGui::TextDisabled("  (none yet - right-click an entry in the Summon tab)");
+            if (g_trainer.spawn_toast[0] && GetTickCount64() < g_trainer.spawn_toast_until)
+                ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "%s", g_trainer.spawn_toast);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
