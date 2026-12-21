@@ -264,7 +264,9 @@ DAMAGE_CONTAINER_DAMAGE_FIELD = 0x1C
 MOAI_CLASS_NAME = "InteractableShrineMoai"       # namespace ""
 MOAI_INTERACT_RVA = 0x28C6D0                     # vtable [+0x178]; opens EncounterWindows encounter 6 (LevelupScreen Moai upgrades)
 MOAI_SCAN_RADIUS = 5000.0                         # ~whole-map OverlapSphere radius used by overlay auto_moai_scan
-UPLOAD_SCORE_RVA = 0x324A90                       # Leaderboards::UploadScore(int score ecx)
+UPLOAD_SCORE_RVA = 0x324A90                       # Leaderboards::UploadScore(int score ecx); overlay hook zeroes Potato.flags before details build
+SLM_UPLOAD_SCORE_RVA = 0x335A50                   # SteamLeaderboardsManager::UploadLeaderboardScore(name, score, details, mode) - second upload gate (both boards go through it)
+UPLOAD_GATE_RVAS = (UPLOAD_SCORE_RVA, SLM_UPLOAD_SCORE_RVA)   # no-upload kill-switch targets (patched to `ret`)
 LEADERBOARD_RATE_SLOT = 0x21481A8                 # class slot; static_fields+0 = float rate (live 10.0) for XP bound
 # Secret key reconstruction (for verification scripts):
 SECRET_RAW = bytes.fromhex("925320c3baee2e51a5a330e569a2e40f")
@@ -274,6 +276,8 @@ SECRET_RAW = bytes.fromhex("925320c3baee2e51a5a330e569a2e40f")
 # dict +0x18 entries array (+0x20 count), entry stride 0x18 (key +8, value +0x10);
 # LeaderboardContainer +0x20 global_entries List (+0x10 array, +0x18 size), +0x28 local_entry;
 # LeaderboardEntry +0x10 steamID u64, +0x18 rank int, +0x1C score int, +0x20 detailsCnt int, +0x30 details int[].
+# Live 03:10: kills_any_0_6_0 250 entries, 28 visible, highest hidden rank1 score 2147483136 (INT_MAX-511,
+# d9 2147483189, flags 44), highest visible rank109 score 554708; local rank6973 score13237 flags16.
 POT_BROKEN_OFFSET = 0x70                         # InteractablePot.broken runtime offset (from Interact disasm; fields inferred)
 E_PICKUP_XP = 0
 E_PICKUP_GOLD = 1

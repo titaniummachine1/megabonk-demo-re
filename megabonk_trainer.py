@@ -48,14 +48,18 @@ Hotkeys (global, while the trainer runs):
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import os
 import struct
 import sys
 import threading
 import time
 
+import megabonk_guard
+
 # ----------------------------------------------------------------------------
 # Offsets: single source of truth lives in megabonk_offsets.py
 # ----------------------------------------------------------------------------
+from megabonk_profiles import PROFILES
 from megabonk_offsets import (
     GAME_EXE,
     SLOT_PLAYER_MOVEMENT,
@@ -93,7 +97,44 @@ from megabonk_offsets import (
     CHEST_CANAFFORD_RVA,
     CHEST_FILTER_CODE_CAVE_RVA,
     CHEST_FILTER_CODE_CAVE_SIZE,
+    UPLOAD_SCORE_RVA,
+    SLM_UPLOAD_SCORE_RVA,
 )
+
+# Names of the offset constants that differ per build profile.
+_PROFILE_OFFSET_NAMES = (
+    "GAME_EXE", "SLOT_PLAYER_MOVEMENT", "SLOT_PLAYER_MOVEMENT_VALUES", "SLOT_PLAYER_HEALTH",
+    "SLOT_POTATO", "POTATO_FLAGS", "POTATO_IS_RUNNING", "KLASS_STATIC_FIELDS",
+    "PM_STATIC_INSTANCE", "PM_MOVEMENT_VALUES", "PMV_MOVE_SPEED", "PMV_MAX_RUN_SPEED",
+    "PMV_SLIDE_FORCE", "PH_HP", "PH_MAX_HP", "PH_OVERHEAL", "DAMAGE_RVA", "DAMAGE_PATCH",
+    "SLOT_DETECT_INTERACTABLES", "DI_CACHED_PTR", "DI_RANGE", "DI_LAYER_MASK",
+    "DI_CURRENT_INTERACTABLE", "PICKUP_GETSTAT_CALL_RVAS", "PICKUP_GETSTAT_RVA",
+    "PICKUP_CODE_CAVE_RVA", "PICKUP_CODE_CAVE_SIZE", "PICKUP_RADIUS_DEFAULT",
+    "CHEST_CLASS_NAME", "CHEST_CLASS_NAMESPACE", "CHEST_VTABLE_CANINTERACT_PTR",
+    "CHEST_VTABLE_CANINTERACT_INFO", "BASEINTERACTABLE_CANINTERACT_RVA", "CHEST_CANAFFORD_RVA",
+    "CHEST_FILTER_CODE_CAVE_RVA", "CHEST_FILTER_CODE_CAVE_SIZE", "UPLOAD_SCORE_RVA",
+    "SLM_UPLOAD_SCORE_RVA",
+)
+_OFFSET_MODULE_BY_PROFILE = {
+    "demo_0_6_1b": "megabonk_offsets",
+    "full_1_0_69": "megabonk_offsets_full",
+}
+
+
+def load_offsets_for_profile(profile_key):
+    """Bind module-level offset globals to the offsets module for the attached build."""
+    import importlib
+    mod = importlib.import_module(_OFFSET_MODULE_BY_PROFILE.get(profile_key, "megabonk_offsets"))
+    g = globals()
+    for name in _PROFILE_OFFSET_NAMES:
+        g[name] = getattr(mod, name)
+    return mod
+
+# Safety guard ("anti-snitch"): leaderboard upload kill-switch + anti-cheat/mod-loader detection
+# neutralisation are implemented per build profile in megabonk_guard.py.  Default ON and
+# fail-closed: if the guard cannot be installed the trainer refuses to attach.
+UPLOAD_PATCH = b"\xC3"
+UPLOAD_PATCH_RVAS_DEFAULT = (UPLOAD_SCORE_RVA, SLM_UPLOAD_SCORE_RVA)  # legacy demo defaults (kept for reference)
 
 # ----------------------------------------------------------------------------
 # Win32 plumbing
@@ -159,7 +200,10 @@ class PROCESSENTRY32W(ctypes.Structure):
                 ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260)]
 
 
-def find_game_pid():
+def find_game_pid(exe_name=None, supported_only=True):
+    """Find a running Megabonk process.  With supported_only (default) only a process whose
+    executable is one of the known profiles is returned (so an unknown/newer build is ignored)."""
+    names = [exe_name] if exe_name else [p["exe"] for p in PROFILES.values()]
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)
     if snap in (0, -1, ctypes.c_void_p(-1).value):
         return None
@@ -168,12 +212,19 @@ def find_game_pid():
         entry.dwSize = ctypes.sizeof(entry)
         ok = k32.Process32FirstW(snap, ctypes.byref(entry))
         while ok:
-            if entry.szExeFile.lower() == GAME_EXE.lower():
+            if entry.szExeFile.lower() in [n.lower() for n in names]:
                 return entry.th32ProcessID
             ok = k32.Process32NextW(snap, ctypes.byref(entry))
     finally:
         k32.CloseHandle(snap)
     return None
+
+
+def attach_profile(pid, require_supported=True):
+    """Return (profile_key, profile_dict, exe_path).  Raises RuntimeError with a clear message when
+    the running build is not one the trainer has verified offsets for."""
+    import megabonk_profiles
+    return megabonk_profiles.identify(pid, require_supported=require_supported)
 
 
 class Game:
@@ -320,14 +371,37 @@ class Game:
 
 class Trainer:
     def __init__(self, game, god_mode=True, speed=2.0, hotkeys=True, interact=100.0,
-                 pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True):
+                 pickup=PICKUP_RADIUS_DEFAULT, skip_chests=True, no_upload=True,
+                 profile_key=None, persist_guard=True):
         self.g = game
         self.god_mode = god_mode
         self.speed = max(1.0, float(speed))
         self.interact = max(1.0, float(interact))
         self.pickup = max(0.0, float(pickup))
         self.skip_chests = bool(skip_chests)
+        self.no_upload = bool(no_upload)     # kill-switch: block uploads + anti-snitch
+        self.persist_guard = bool(persist_guard)  # keep guard patches after trainer exit (until game restart)
         self.hotkeys = hotkeys
+        self.profile_key = profile_key or getattr(game, "profile_key", None)
+        self.exe_dir = getattr(game, "exe_dir", None)
+        self._upload_orig = None             # legacy field (kept for compatibility)
+        self.upload_blocked = False
+        self.guard = None
+        self.guard_error = None
+        # Fail-closed safety guard: installs BEFORE any cheat patch.  If it cannot be installed
+        # the trainer refuses to attach (raise) unless no_upload was explicitly disabled.
+        if self.no_upload:
+            if not self.profile_key:
+                raise RuntimeError("safety guard: build profile unknown (refusing to attach)")
+            guard = megabonk_guard.SafetyGuard(game, self.profile_key, self.exe_dir)
+            if not guard.install():
+                raise RuntimeError("safety guard failed (refusing to attach): " + "; ".join(guard.errors))
+            self.guard = guard
+            self.upload_blocked = guard.active
+            self.guard_error = None
+            if guard.warnings:
+                print("[guard] warnings: " + "; ".join(guard.warnings))
+            print("[guard] " + guard.summary())
 
         self.pm_klass = None
         self.pmv_klass = None
@@ -376,7 +450,7 @@ class Trainer:
     def resolve_classes(self):
         if not self.pm_klass:
             self.pm_klass = self.g.resolve_class(SLOT_PLAYER_MOVEMENT, "PlayerMovement")
-        if not self.pmv_klass:
+        if not self.pmv_klass and SLOT_PLAYER_MOVEMENT_VALUES:
             self.pmv_klass = self.g.resolve_class(SLOT_PLAYER_MOVEMENT_VALUES, "PlayerMovementValues")
         if not self.ph_klass:
             self.ph_klass = self.g.resolve_class(SLOT_PLAYER_HEALTH, "PlayerHealth")
@@ -386,11 +460,11 @@ class Trainer:
                 self.potato_static = self.g.u64(self.potato_klass + KLASS_STATIC_FIELDS)
         if not self.di_klass:
             self.di_klass = self.g.resolve_class(SLOT_DETECT_INTERACTABLES, "DetectInteractables")
-        return bool(self.pm_klass and self.pmv_klass and self.ph_klass)
+        return bool(self.pm_klass and self.ph_klass and (self.pmv_klass or not SLOT_PLAYER_MOVEMENT_VALUES))
 
     # -- instances --------------------------------------------------------------
     def find_movement(self):
-        if not self.pm_klass or not self.pmv_klass:
+        if not self.pm_klass:
             return False
         static = self.g.u64(self.pm_klass + KLASS_STATIC_FIELDS)
         if not static:
@@ -401,9 +475,21 @@ class Trainer:
             self.mv_addr = None
             return False
         mv = self.g.u64(inst + PM_MOVEMENT_VALUES)
-        if not mv or self.g.u64(mv) != self.pmv_klass:
+        if not mv:
             self.mv_addr = None
             return False
+        mv_klass = self.g.u64(mv)
+        if self.pmv_klass:
+            if mv_klass != self.pmv_klass:
+                self.mv_addr = None
+                return False
+        else:
+            # full 1.0.69 has no static slot for PlayerMovementValues in the main menu;
+            # validate/learn its Il2CppClass* from the live movementValues object instead.
+            if self.g.klass_name(mv_klass) != "PlayerMovementValues":
+                self.mv_addr = None
+                return False
+            self.pmv_klass = mv_klass
         self.pm_inst = inst
         self.mv_addr = mv
         return True
@@ -441,9 +527,10 @@ class Trainer:
         mask = self.g.u32(addr + DI_LAYER_MASK)
         if rng is None or mask is None:
             return False
-        # live default: range 5.0, mask 0x1200 (layers 9+12). Requiring the mask filters
-        # random metadata pointers that share the klass pointer and a float-looking field.
-        if mask != 0x1200:
+        # live default: range 5.0; mask is 0x1200 (layers 9+12) in demo, 0x21200 in full 1.0.69
+        # (extra layer bit 0x20000). Requiring the core 0x1200 bits filters random metadata
+        # pointers that share the klass pointer and a float-looking field.
+        if (mask & 0x1200) != 0x1200:
             return False
         # range is normally 5.0; allow up to 1e6 so our own written value stays valid
         return 0.05 < rng < 1e6
@@ -488,6 +575,60 @@ class Trainer:
         if self.damage_patched and self.damage_orig is not None:
             self.g.write_exec(self.g.ga_base + DAMAGE_RVA, self.damage_orig)
         self.damage_patched = False
+
+    # -- leaderboard upload / anti-snitch kill-switch --------------------------
+    def apply_no_upload(self):
+        """Re-assert the safety guard patches (upload kill-switch + Sus anti-snitch)."""
+        if not self.no_upload:
+            self.unpatch_no_upload()
+            return
+        if self.guard is None:
+            if not self.profile_key:
+                return
+            g = megabonk_guard.SafetyGuard(self.g, self.profile_key, self.exe_dir)
+            if not g.install():
+                self.guard_error = "; ".join(g.errors)
+                print("[guard] install failed:", self.guard_error)
+                return
+            self.guard = g
+            if g.warnings:
+                print("[guard] warnings: " + "; ".join(g.warnings))
+            print("[guard] " + g.summary())
+        else:
+            ok = self.guard.verify()
+            if not ok:
+                print("[guard] WARNING: failed to re-assert one or more safety patches")
+        self.upload_blocked = bool(self.guard and self.guard.active)
+
+    def unpatch_no_upload(self):
+        if self.guard is not None:
+            self.guard.restore()
+        self._upload_orig = None
+        self.upload_blocked = False
+
+    def set_guard_enabled(self, enabled):
+        """Menu F9 toggle.  Turning it on re-installs and verifies; turning it off restores."""
+        enabled = bool(enabled)
+        if enabled:
+            self.no_upload = True
+            if self.guard is None:
+                if not self.profile_key:
+                    self.no_upload = False
+                    return False, "no build profile for guard"
+                g = megabonk_guard.SafetyGuard(self.g, self.profile_key, self.exe_dir)
+                if not g.install():
+                    self.no_upload = False
+                    return False, "; ".join(g.errors)
+                self.guard = g
+            else:
+                if not self.guard.install():
+                    self.no_upload = False
+                    return False, "; ".join(self.guard.errors)
+            self.upload_blocked = self.guard.active
+            return True, self.guard.summary()
+        self.no_upload = False
+        self.unpatch_no_upload()
+        return True, "OFF"
 
     # -- pickup radius (DetectPickups -> SphereCollider.set_radius) --------------
     @staticmethod
@@ -764,6 +905,12 @@ class Trainer:
         if self._pressed(0x77):       # F8
             self.skip_chests = not self.skip_chests
             print(f"[hotkey] skip unaffordable chests = {'ON' if self.skip_chests else 'OFF'}")
+        if self._pressed(0x78):       # F9
+            ok, msg = self.set_guard_enabled(not self.no_upload)
+            if not ok:
+                print("[hotkey] guard enable failed:", msg)
+            print(f"[hotkey] block leaderboard uploads + anti-snitch = "
+                  f"{'ON (' + msg + ')' if self.no_upload else 'OFF'}")
         if self._pressed(0x79):       # F10
             return True
         return False
@@ -793,6 +940,12 @@ class Trainer:
                 parts.append("interact ?")
         parts.append(f"pickup={self.pickup:g}" + (" [on]" if self.pickup_patched else " [off]"))
         parts.append(f"skipchests={'ON' if self.chest_patched else ('off' if not self.skip_chests else 'wait')}")
+        if self.no_upload and self.guard is not None and self.guard.active:
+            parts.append("uploads=BLOCKED" + ("+anti-snitch" if self.guard.anticheat_covered else ""))
+        elif self.no_upload:
+            parts.append("uploads=UNPROTECTED")
+        else:
+            parts.append("uploads=allowed(guard off)")
         if self.potato_static:
             flags = self.g.u32(self.potato_static + POTATO_FLAGS)
             running = self.g.u32(self.potato_static + POTATO_IS_RUNNING)
@@ -805,6 +958,9 @@ class Trainer:
         return self.g.u32(self.potato_static + POTATO_FLAGS)
 
     def tick(self):
+        # Hard safety first: block leaderboard uploads before anything else (independent of class
+        # resolution, so it is active even before a run starts).
+        self.apply_no_upload()
         if not self.resolve_classes():
             return
         if not self.pm_inst or not self.find_movement():
@@ -834,6 +990,14 @@ class Trainer:
         self.unpatch_damage()
         self.unpatch_pickup()
         self.unpatch_chests()
+        if self.no_upload and self.guard is not None and self.guard.active and self.persist_guard:
+            # Leave the anti-snitch / upload kill-switch patches in place for the rest of this
+            # game process, even after the trainer exits.  Cheat patches above are restored.
+            print("[guard] leaving upload/anti-snitch patches active after trainer exit "
+                  "(persists until game restart; use --restore-guard to undo on exit)")
+            self.upload_blocked = True
+        else:
+            self.unpatch_no_upload()
         # restore original movement values
         if self.mv_addr and self.mv_base is not None and self.g.u64(self.mv_addr) == self.pmv_klass:
             for off, v in zip((PMV_MOVE_SPEED, PMV_MAX_RUN_SPEED, PMV_SLIDE_FORCE), self.mv_base):
@@ -844,12 +1008,16 @@ class Trainer:
 
 
 def diag(game):
-    tr = Trainer(game, god_mode=False, speed=1.0, hotkeys=False, interact=1.0, pickup=0.0, skip_chests=False)
+    tr = Trainer(game, god_mode=False, speed=1.0, hotkeys=False, interact=1.0, pickup=0.0, skip_chests=False,
+                 no_upload=False)
     print("GameAssembly base:", hex(game.ga_base))
     for name, rva, exp in (("PlayerMovement", SLOT_PLAYER_MOVEMENT, "PlayerMovement"),
                            ("PlayerMovementValues", SLOT_PLAYER_MOVEMENT_VALUES, "PlayerMovementValues"),
                            ("PlayerHealth", SLOT_PLAYER_HEALTH, "PlayerHealth"),
                            ("DetectInteractables", SLOT_DETECT_INTERACTABLES, "DetectInteractables")):
+        if not rva:
+            print(f"slot {name:22s}: no static slot on this build (resolved from live object at runtime)")
+            continue
         raw = game.read_slot_raw(rva)
         klass = tr.g.resolve_class(rva, exp)
         print(f"slot {name:22s} rva {rva:#x}: raw={raw:#x} " +
@@ -939,14 +1107,19 @@ def _run_gui(trainer, pid, game, args):
                 except Exception:
                     pass
                 try:
+                    nkey, nprof, nga_path = attach_profile(cur_pid, require_supported=True)
+                    load_offsets_for_profile(nkey)
                     ng = Game(cur_pid)
+                    ng.profile_key = nkey
+                    ng.exe_dir = os.path.dirname(nga_path)
                     nt = Trainer(ng, god_mode=tr.god_mode, speed=tr.speed, hotkeys=tr.hotkeys,
-                                 interact=tr.interact, pickup=tr.pickup, skip_chests=tr.skip_chests)
+                                 interact=tr.interact, pickup=tr.pickup, skip_chests=tr.skip_chests,
+                                 no_upload=tr.no_upload, profile_key=nkey, persist_guard=tr.persist_guard)
                     holder["trainer"] = nt
                     holder["game"] = ng
                     holder["pid"] = cur_pid
                     holder["err"] = None
-                    print(f"reattached to new game pid {cur_pid}")
+                    print(f"reattached to new game pid {cur_pid} ({nprof['label']})")
                 except Exception as e:
                     holder["err"] = f"attach failed: {e}"
                     time.sleep(1.0)
@@ -1073,6 +1246,23 @@ def _run_gui(trainer, pid, game, args):
     ttk.Checkbutton(frm, text="Skip unaffordable chests — prefer urns/pots  (F8)",
                     variable=chest_var, command=on_chest).pack(anchor="w", pady=(12, 0))
 
+    upload_var = tk.BooleanVar(value=trainer.no_upload)
+
+    def on_upload():
+        want = bool(upload_var.get())
+        tr = T()
+        ok, msg = tr.set_guard_enabled(want)
+        if not ok:
+            # Fail-closed: if the guard cannot be installed, keep the box checked and show error.
+            holder["err"] = f"SAFETY GUARD FAILED: {msg}"
+            upload_var.set(bool(tr.no_upload))
+        else:
+            holder["err"] = None
+            print(f"[menu] safety guard {'ON: ' + msg if tr.no_upload else 'OFF (uploads allowed!)'}")
+
+    ttk.Checkbutton(frm, text="BLOCK leaderboard uploads + mod-detection anti-snitch  (F9)",
+                    variable=upload_var, command=on_upload).pack(anchor="w", pady=(12, 0))
+
     btns = ttk.Frame(frm)
     btns.pack(fill="x", pady=(16, 0))
 
@@ -1126,6 +1316,8 @@ def _run_gui(trainer, pid, game, args):
                 god_var.set(bool(tr.god_mode))
             if bool(chest_var.get()) != bool(tr.skip_chests):
                 chest_var.set(bool(tr.skip_chests))
+            if bool(upload_var.get()) != bool(tr.no_upload):
+                upload_var.set(bool(tr.no_upload))
             speed_lbl.config(text=f"Movement speed:  x{tr.speed:.1f}")
             interact_lbl.config(text=f"Interaction range:  x{tr.interact:.0f}  ({5.0 * tr.interact:.0f} units)")
             pickup_lbl.config(text=f"Pickup radius:  {tr.pickup:.0f}" +
@@ -1168,19 +1360,38 @@ def main():
     ap.add_argument("--no-hotkeys", action="store_true", help="disable global hotkeys")
     ap.add_argument("--diag", action="store_true", help="print live state and exit")
     ap.add_argument("--seconds", type=float, default=0, help="auto-exit after N seconds (0 = run until Ctrl+C/F10)")
+    ap.add_argument("--game", choices=[p["exe"] for p in PROFILES.values()], default=None,
+                    help="target executable name (default: any supported build that is running)")
+    ap.add_argument("--allow-upload", action="store_true",
+                    help="do NOT block leaderboard uploads (default: uploads are BLOCKED while attached)")
+    ap.add_argument("--restore-guard", action="store_true",
+                    help="restore the upload/anti-snitch patches on trainer exit (default: they stay "
+                         "patched for the rest of the game process)")
     args = ap.parse_args()
+    no_upload = not args.allow_upload
+    persist_guard = not args.restore_guard
 
-    pid = find_game_pid()
+    pid = find_game_pid(exe_name=args.game)
     if not pid:
         if args.diag:
-            print("Megabonk Demo.exe is not running.")
+            print(f"{args.game or 'Megabonk'} is not running (supported: " +
+                  ", ".join(p["exe"] for p in PROFILES.values()) + ").")
             return 1
-        print("Waiting for Megabonk Demo.exe ...")
+        print(f"Waiting for {args.game or 'Megabonk (supported build)'} ...")
         while not pid:
             time.sleep(1.0)
-            pid = find_game_pid()
+            pid = find_game_pid(exe_name=args.game)
+    try:
+        prof_key, prof, ga_path = attach_profile(pid, require_supported=True)
+    except RuntimeError as e:
+        print("REFUSING TO ATTACH:")
+        print(e)
+        return 2
+    load_offsets_for_profile(prof_key)
     game = Game(pid)
-    print(f"Attached to {GAME_EXE} pid={pid}, GameAssembly base={game.ga_base:#x}")
+    game.profile_key = prof_key
+    game.exe_dir = os.path.dirname(ga_path)
+    print(f"Attached to {prof['label']} (profile {prof_key}) pid={pid}, GameAssembly base={game.ga_base:#x}")
 
     if args.diag:
         try:
@@ -1189,14 +1400,23 @@ def main():
             game.close()
         return 0
 
-    trainer = Trainer(game, god_mode=not args.no_health, speed=args.speed,
-                      hotkeys=not args.no_hotkeys, interact=args.interact, pickup=args.pickup,
-                      skip_chests=not args.no_skip_chests)
+    try:
+        trainer = Trainer(game, god_mode=not args.no_health, speed=args.speed,
+                          hotkeys=not args.no_hotkeys, interact=args.interact, pickup=args.pickup,
+                          skip_chests=not args.no_skip_chests, no_upload=no_upload, profile_key=prof_key,
+                          persist_guard=persist_guard)
+    except RuntimeError as e:
+        print("REFUSING TO ATTACH:")
+        print(e)
+        game.close()
+        return 2
+    guard_txt = trainer.guard.summary() if trainer.guard is not None else "OFF (--allow-upload)"
     print(f"god mode={'ON' if trainer.god_mode else 'OFF'}  speed=x{trainer.speed:g}  "
           f"interact=x{trainer.interact:g}  pickup={trainer.pickup:g}  "
           f"skip_chests={'ON' if trainer.skip_chests else 'OFF'}")
+    print(f"SAFETY GUARD: uploads/anti-snitch = {guard_txt}")
     print("Hotkeys: F1 god | F2 speed+ | F3 speed- | F4 x2 | F5 rescan | F6 interact x100/off | "
-          "F7 pickup 500/off | F8 skip unaffordable chests | F10/Ctrl+C quit")
+          "F7 pickup 500/off | F8 skip unaffordable chests | F9 block uploads/anti-snitch | F10/Ctrl+C quit")
 
     if not args.no_menu and not args.diag:
         return _run_gui(trainer, pid, game, args)

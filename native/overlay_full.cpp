@@ -1,0 +1,3195 @@
+// Megabonk v1.0.69 (full) - in-game D3D11 overlay (Dear ImGui + MinHook)
+// Build: native/build_full.ps1 (MinGW-w64 g++). Inject: python native/inject.py native/megabonk_overlay_full.dll
+// Unload: F11 in game, or `python native/inject.py --unload`.
+//
+// Keys: INSERT = show/hide overlay, F1..F10 = trainer hotkeys, F11 = unload & restore cheats.
+// Safety guard (upload kill-switch + Sus anti-snitch) is installed FIRST and intentionally stays
+// patched after overlay unload (persists until game restart).
+
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstdarg>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+#include "imgui.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+#include "MinHook.h"
+#include "megabonk_offsets_full.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+static const wchar_t* UNLOAD_EVENT_NAME = L"Local\\MegabonkOverlayUnload";
+static const char* SETTINGS_PATH = "C:\\gitProjects\\Megabonk CHeats\\native\\overlay_full_settings.txt";
+static const char* LOG_PATH      = "C:\\gitProjects\\Megabonk CHeats\\native\\overlay_full_log.txt";
+
+// ---------------------------------------------------------------------------
+// logging (events + periodic status; append to file)
+// ---------------------------------------------------------------------------
+static void log_line(const char* fmt, ...) {
+    FILE* f = fopen(LOG_PATH, "a");
+    if (!f) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(f, "[%02d:%02d:%02d.%03d] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+
+// High-resolution millisecond clock for profiling logs (GetTickCount64 has 15.6ms granularity).
+static double qpc_ms() {
+    static LARGE_INTEGER freq = {};
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 1000.0 / (double)freq.QuadPart;
+}
+
+// ---------------------------------------------------------------------------
+// safe memory helpers
+// ---------------------------------------------------------------------------
+static uintptr_t g_ga = 0;
+
+static bool readable(uintptr_t addr, size_t n = 1) {
+    if (!addr) return false;
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    DWORD p = mbi.Protect & 0xFF;
+    if (p == PAGE_NOACCESS || p == PAGE_GUARD || (mbi.Protect & PAGE_GUARD)) return false;
+    uintptr_t end = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+    return addr + n <= end && addr + n > addr;
+}
+
+template <typename T>
+static inline T rd(uintptr_t a) {
+    T v{};
+    if (readable(a, sizeof(T))) memcpy(&v, (void*)a, sizeof(T));
+    return v;
+}
+
+// ---------------------------------------------------------------------------
+// Crash diagnostics: first-chance VEH that appends registers + stack return
+// addresses into the overlay log once, then lets the exception continue.
+// ---------------------------------------------------------------------------
+static void crash_write(const char* s) {
+    HANDLE h = CreateFileA(LOG_PATH, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD n = (DWORD)strlen(s), w = 0;
+    WriteFile(h, s, n, &w, nullptr);
+    CloseHandle(h);
+}
+
+static LONG CALLBACK veh_crash_logger(EXCEPTION_POINTERS* ep) {
+    static volatile LONG once = 0;
+    DWORD code = ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        code != EXCEPTION_IN_PAGE_ERROR && code != 0xC0000409 && code != EXCEPTION_STACK_OVERFLOW)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedCompareExchange(&once, 1, 0) != 0) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* c = ep->ContextRecord;
+    uintptr_t rip = (uintptr_t)c->Rip;
+    uintptr_t ga = (uintptr_t)GetModuleHandleW(L"GameAssembly.dll");
+    uintptr_t up = (uintptr_t)GetModuleHandleW(L"UnityPlayer.dll");
+    uintptr_t exe = (uintptr_t)GetModuleHandleW(nullptr);
+    uintptr_t ov = (uintptr_t)GetModuleHandleW(L"megabonk_overlay_full.dll");
+    const char* where = "other";
+    uintptr_t off = rip;
+    if (ga && rip >= ga && rip < ga + 0x4000000) { where = "GA"; off = rip - ga; }
+    else if (up && rip >= up && rip < up + 0x4000000) { where = "UP"; off = rip - up; }
+    else if (ov && rip >= ov && rip < ov + 0x4000000) { where = "OV"; off = rip - ov; }
+    else if (exe && rip >= exe && rip < exe + 0x4000000) { where = "EXE"; off = rip - exe; }
+    ULONG_PTR a0 = ep->ExceptionRecord->NumberParameters > 1 ? ep->ExceptionRecord->ExceptionInformation[1] : 0;
+    char buf[900];
+    snprintf(buf, sizeof(buf),
+        "\n[CRASH] code=0x%08lx rip=0x%llx (%s+0x%llx) fault_addr=0x%llx rsp=0x%llx rbp=0x%llx\n"
+        "[CRASH] rax=0x%llx rbx=0x%llx rcx=0x%llx rdx=0x%llx rsi=0x%llx rdi=0x%llx\n"
+        "[CRASH] r8=0x%llx r9=0x%llx r10=0x%llx r11=0x%llx r12=0x%llx r13=0x%llx r14=0x%llx r15=0x%llx\n"
+        "[CRASH] ga=0x%llx up=0x%llx exe=0x%llx ov=0x%llx\n",
+        (unsigned long)code, (unsigned long long)rip, where, (unsigned long long)off, (unsigned long long)a0,
+        (unsigned long long)c->Rsp, (unsigned long long)c->Rbp,
+        (unsigned long long)c->Rax, (unsigned long long)c->Rbx, (unsigned long long)c->Rcx, (unsigned long long)c->Rdx,
+        (unsigned long long)c->Rsi, (unsigned long long)c->Rdi,
+        (unsigned long long)c->R8, (unsigned long long)c->R9, (unsigned long long)c->R10, (unsigned long long)c->R11,
+        (unsigned long long)c->R12, (unsigned long long)c->R13, (unsigned long long)c->R14, (unsigned long long)c->R15,
+        (unsigned long long)ga, (unsigned long long)up, (unsigned long long)exe, (unsigned long long)ov);
+    crash_write(buf);
+    uintptr_t sp = (uintptr_t)c->Rsp;
+    int emitted = 0;
+    for (int i = 0; i < 384 && emitted < 60; i++) {
+        uintptr_t a = sp + (size_t)i * 8;
+        if (!readable(a, 8)) break;
+        uint64_t v = rd<uint64_t>(a);
+        const char* m = nullptr;
+        uint64_t mo = 0;
+        if (ga && v >= ga && v < ga + 0x4000000) { m = "GA"; mo = v - ga; }
+        else if (up && v >= up && v < up + 0x4000000) { m = "UP"; mo = v - up; }
+        else if (ov && v >= ov && v < ov + 0x4000000) { m = "OV"; mo = v - ov; }
+        else if (exe && v >= exe && v < exe + 0x4000000) { m = "EXE"; mo = v - exe; }
+        if (m) {
+            snprintf(buf, sizeof(buf), "[CRASH] stack[%03d] sp+0x%x = %s+0x%llx\n", i, i * 8, m, (unsigned long long)mo);
+            crash_write(buf);
+            emitted++;
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static bool read_cstr(uintptr_t p, char* out, size_t maxlen) {
+    if (!out || maxlen == 0) return false;
+    out[0] = 0;
+    if (!p) return false;
+    for (size_t i = 0; i + 1 < maxlen; i++) {
+        if (!readable(p + i, 1)) break;
+        char c = *(char*)(p + i);
+        out[i] = c;
+        if (!c) return true;
+    }
+    out[maxlen - 1] = 0;
+    return out[0] != 0;
+}
+
+static bool write_mem(uintptr_t addr, const void* data, size_t n, bool exec = false) {
+    if (!addr || !data || !n) return false;
+    DWORD old = 0;
+    DWORD prot = exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
+    if (!VirtualProtect((LPVOID)addr, n, prot, &old)) return false;
+    memcpy((void*)addr, data, n);
+    if (exec) FlushInstructionCache(GetCurrentProcess(), (LPCVOID)addr, n);
+    DWORD tmp = 0;
+    VirtualProtect((LPVOID)addr, n, old, &tmp);
+    return true;
+}
+
+static bool klass_name(uintptr_t klass, char* out, size_t maxlen) {
+    if (!out || maxlen == 0) return false;
+    out[0] = 0;
+    if (!klass || !readable(klass + Off::KLASS_NAME_PTR, 8)) return false;
+    uintptr_t np = rd<uintptr_t>(klass + Off::KLASS_NAME_PTR);
+    return read_cstr(np, out, maxlen) && out[0];
+}
+
+static uintptr_t resolve_class(uintptr_t slot_rva, const char* expected) {
+    if (!g_ga) return 0;
+    uintptr_t k = rd<uintptr_t>(g_ga + slot_rva);
+    if (!k) return 0;
+    char nm[64];
+    if (!klass_name(k, nm, sizeof(nm))) return 0;
+    return strcmp(nm, expected) == 0 ? k : 0;
+}
+
+template <typename F>
+static uintptr_t scan_for_qword(uint64_t needle, F valid, size_t max_region = 0x20000000) {
+    uintptr_t addr = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    const size_t CHUNK = 8 * 1024 * 1024;
+    std::vector<uint8_t> buf;
+    while (addr < 0x7FFFFFFFFFFFULL) {
+        if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
+        uintptr_t base = (uintptr_t)mbi.BaseAddress;
+        size_t size = mbi.RegionSize;
+        DWORD p = mbi.Protect & 0xFF;
+        bool priv_rw = (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+                        (p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                         p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) &&
+                        size > 0 && size <= max_region);
+        if (priv_rw) {
+            size_t off = 0;
+            while (off + 8 <= size) {
+                size_t req = std::min(CHUNK, size - off);
+                buf.resize(req);
+                // ReadProcessMemory (self) fails gracefully if the region was freed/unmapped
+                // concurrently (e.g., stage transition); direct memcpy here crashed the game.
+                SIZE_T got = 0;
+                if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(base + off), buf.data(), req, &got) || got < 8)
+                    break;
+                size_t n = (size_t)got;
+                for (size_t i = 0; i + 8 <= n; i += 8) {
+                    if (memcmp(buf.data() + i, &needle, 8) == 0) {
+                        uintptr_t cand = base + off + i;
+                        if (valid(cand)) return cand;
+                    }
+                }
+                if (n < CHUNK) break;
+                off += n - 8; // 8-byte overlap so objects across a chunk boundary are found
+            }
+        }
+        uintptr_t next = base + size;
+        if (next <= addr) break;
+        addr = next;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// IL2CPP exported API (class lookup + Time.timeScale). Init-once, thread-safe.
+// ---------------------------------------------------------------------------
+static bool g_il2cpp_ready = false;
+static void* g_cs_image = nullptr;
+static void* (*g_il2cpp_class_from_name)(void*, const char*, const char*) = nullptr;
+static float (__fastcall* g_getTimeScale)() = nullptr;
+static void (__fastcall* g_setTimeScale)(float) = nullptr;
+static INIT_ONCE g_il2cpp_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
+    HMODULE ga = (HMODULE)g_ga;
+    if (!ga) ga = GetModuleHandleW(L"GameAssembly.dll");
+    if (!ga) return TRUE;
+    auto domain_get = (void* (*)())GetProcAddress(ga, "il2cpp_domain_get");
+    auto asm_open = (void* (*)(void*, const char*))GetProcAddress(ga, "il2cpp_domain_assembly_open");
+    auto asm_image = (void* (*)(void*))GetProcAddress(ga, "il2cpp_assembly_get_image");
+    g_il2cpp_class_from_name = (void* (*)(void*, const char*, const char*))GetProcAddress(ga, "il2cpp_class_from_name");
+    auto resolve_icall = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_resolve_icall");
+    if (resolve_icall) {
+        g_getTimeScale = (float (__fastcall*)())resolve_icall("UnityEngine.Time::get_timeScale");
+        g_setTimeScale = (void (__fastcall*)(float))resolve_icall("UnityEngine.Time::set_timeScale");
+    }
+    if (domain_get && asm_open && asm_image && g_il2cpp_class_from_name) {
+        void* dom = domain_get();
+        if (dom) {
+            void* as = asm_open(dom, "Assembly-CSharp.dll");
+            if (as) g_cs_image = asm_image(as);
+        }
+    }
+    g_il2cpp_ready = (g_cs_image != nullptr);
+    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p",
+             g_il2cpp_ready ? 1 : 0, g_cs_image, (void*)g_il2cpp_class_from_name,
+             (void*)g_getTimeScale, (void*)g_setTimeScale);
+    return TRUE;
+}
+
+static bool init_il2cpp_api() {
+    InitOnceExecuteOnce(&g_il2cpp_once, init_il2cpp_once, nullptr, nullptr);
+    return g_il2cpp_ready;
+}
+
+static float read_time_scale() {
+    if (g_getTimeScale) return g_getTimeScale();
+    return 1.0f;
+}
+static void write_time_scale(float v) {
+    if (g_setTimeScale) g_setTimeScale(v);
+}
+
+static uintptr_t il2cpp_class(const char* ns, const char* name) {
+    if (!init_il2cpp_api() || !g_il2cpp_class_from_name || !g_cs_image) return 0;
+    uintptr_t k = (uintptr_t)g_il2cpp_class_from_name(g_cs_image, ns, name);
+    if (!k) return 0;
+    char nm[64];
+    if (!klass_name(k, nm, sizeof(nm)) || strcmp(nm, name) != 0) return 0;
+    return k;
+}
+
+// ---------------------------------------------------------------------------
+// Safety guard (anti-snitch) - installed first, never restored on unload
+// ---------------------------------------------------------------------------
+struct GuardPatch {
+    uintptr_t rva;
+    uint8_t patch[3];
+    size_t patch_len;
+    uint8_t expect[8];
+    size_t expect_len;
+    const char* name;
+};
+
+static const GuardPatch kGuardPatches[] = {
+    { Off::UPLOAD_SCORE_RVA,          {0xC3},            1, {0x89,0x4C,0x24,0x08,0x53},       5, "Leaderboards::UploadScore" },
+    { Off::LB_SLM_UPLOAD_RVA,         {0xC3},            1, {0x40,0x55,0x56,0x57,0x41},       5, "SLMNew::UploadLeaderboardScore" },
+    { Off::LB_QUEUE_UPLOAD_RVA,       {0xC3},            1, {0x40,0x53,0x55,0x56,0x57},       5, "SLMNew::QueueLeaderboardUpload" },
+    { Off::LB_CHECK_UPLOAD_QUEUE_RVA, {0xC3},            1, {0x48,0x83,0xEC,0x38,0x80},       5, "SLMNew::CheckUploadQueue" },
+    { Off::SUS_CHECKMODS_RVA,         {0x30,0xC0,0xC3},  3, {0x48,0x89,0x4C,0x24,0x08,0x53},  6, "Sus::CheckMods" },
+};
+
+static bool g_guard_ok = false;
+static char g_guard_msg[384] = "not installed";
+static char g_last_guard_log[384] = "";
+
+static void guard_log_state(const char* s) {
+    if (strcmp(s, g_last_guard_log) != 0) {
+        strncpy(g_last_guard_log, s, sizeof(g_last_guard_log) - 1);
+        g_last_guard_log[sizeof(g_last_guard_log) - 1] = 0;
+        log_line("guard: %s", s);
+    }
+}
+
+static bool guard_patches_intact() {
+    if (!g_ga) return false;
+    for (const auto& gp : kGuardPatches) {
+        uintptr_t a = g_ga + gp.rva;
+        if (!readable(a, gp.patch_len)) return false;
+        if (memcmp((void*)a, gp.patch, gp.patch_len) != 0) return false;
+    }
+    return true;
+}
+
+static bool install_guard() {
+    if (!g_ga) {
+        g_guard_ok = false;
+        snprintf(g_guard_msg, sizeof(g_guard_msg), "GameAssembly.dll base missing");
+        guard_log_state(g_guard_msg);
+        return false;
+    }
+    int uploads = 0, ac = 0;
+    for (const auto& gp : kGuardPatches) {
+        uintptr_t a = g_ga + gp.rva;
+        if (!readable(a, gp.expect_len)) {
+            g_guard_ok = false;
+            snprintf(g_guard_msg, sizeof(g_guard_msg), "failed: cannot read %s at 0x%llx", gp.name, (unsigned long long)gp.rva);
+            guard_log_state(g_guard_msg);
+            return false;
+        }
+        uint8_t cur[8] = {};
+        memcpy(cur, (void*)a, gp.expect_len);
+        bool already = (memcmp(cur, gp.patch, gp.patch_len) == 0);
+        if (!already) {
+            if (memcmp(cur, gp.expect, gp.expect_len) != 0) {
+                g_guard_ok = false;
+                snprintf(g_guard_msg, sizeof(g_guard_msg),
+                         "failed: unexpected bytes for %s at 0x%llx (got %02x %02x %02x %02x %02x, wrong game build?)",
+                         gp.name, (unsigned long long)gp.rva, cur[0], cur[1], cur[2], cur[3], cur[4]);
+                guard_log_state(g_guard_msg);
+                return false;
+            }
+            if (!write_mem(a, gp.patch, gp.patch_len, true) || memcmp((void*)a, gp.patch, gp.patch_len) != 0) {
+                g_guard_ok = false;
+                snprintf(g_guard_msg, sizeof(g_guard_msg), "failed: write/verify %s failed", gp.name);
+                guard_log_state(g_guard_msg);
+                return false;
+            }
+        }
+        if (gp.rva == Off::SUS_CHECKMODS_RVA) ac++; else uploads++;
+    }
+
+    // native steam_api64.dll export backstop (only if stock Valve code; packed emulator skipped)
+    const char* native_msg = "steam_api64 export not found";
+    HMODULE st = GetModuleHandleW(L"steam_api64.dll");
+    if (st) {
+        FARPROC p = GetProcAddress(st, Off::STEAM_UPLOAD_EXPORT);
+        if (p) {
+            uint8_t code[8] = {};
+            bool can_read = readable((uintptr_t)p, 8);
+            if (can_read) memcpy(code, (void*)p, 8);
+            if (can_read && code[0] == 0x31 && code[1] == 0xC0 && code[2] == 0xC3) {
+                native_msg = "steam upload export already blocked";
+            } else if (can_read && (code[0] == 0x48 || code[0] == 0x4C || code[0] == 0x40 ||
+                                    code[0] == 0xE9 || code[0] == 0xFF || code[0] == 0x55 ||
+                                    code[0] == 0x53)) {
+                uint8_t np[3] = {0x31, 0xC0, 0xC3}; // xor eax,eax; ret
+                if (write_mem((uintptr_t)p, np, 3, true) && memcmp((void*)p, np, 3) == 0)
+                    native_msg = "steam upload export blocked (native)";
+                else
+                    native_msg = "native export patch failed (game gates active)";
+            } else {
+                native_msg = "packed/offline steam emulator (not patched, already offline)";
+            }
+        }
+    }
+    g_guard_ok = true;
+    snprintf(g_guard_msg, sizeof(g_guard_msg), "ON (%d upload gates + %d anti-snitch, %s; persists until game restart)",
+             uploads, ac, native_msg);
+    guard_log_state(g_guard_msg);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// background scanner: PlayerHealth + DetectPickups instances (full heap scan ~5.5 s each).
+// Only scans while a run is active (Potato.isRunning); idle in menus.
+// ---------------------------------------------------------------------------
+static HANDLE g_scan_stop_evt = nullptr;
+static HANDLE g_scan_thread = nullptr;
+static volatile uintptr_t g_ph_addr_shared = 0;
+static volatile uintptr_t g_dp_addr_shared = 0;
+static uintptr_t g_ph_klass_shared = 0;
+static uintptr_t g_dp_klass_shared = 0;
+static volatile LONG g_run_generation = 0;
+
+static bool valid_ph_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    int hp = rd<int>(a + Off::PH_HP);
+    int mx = rd<int>(a + Off::PH_MAX_HP);
+    return hp >= 1 && hp <= 100000 && mx >= 1 && mx <= 100000 && hp <= mx;
+}
+
+static bool valid_dp_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    uintptr_t col = rd<uintptr_t>(a + Off::DP_COLLIDER_FIELD);
+    if (!col) return false;
+    // Require the collider to be a UnityEngine.SphereCollider (filters false positives whose
+    // +0x20 happens to point at some arbitrary heap object).
+    char nm[64];
+    if (!klass_name(rd<uintptr_t>(col), nm, sizeof(nm))) return false;
+    if (strcmp(nm, "SphereCollider") != 0) return false;
+    return rd<uintptr_t>(col + Off::OBJ_CACHED_PTR) != 0;
+}
+
+// Monster-drop chest (OpenChest) + ChargeShrine candidate lists shared between scanner and main.
+static SRWLOCK g_oc_lock = SRWLOCK_INIT;
+static uintptr_t g_oc_cands[64];
+static int g_oc_cand_count = 0;
+static uintptr_t g_oc_klass_shared = 0;
+static volatile LONG g_auto_freebies_on = 1;
+static uintptr_t g_cs_cands[128];
+static int g_cs_cand_count = 0;
+static uintptr_t g_cs_klass_shared = 0;
+static volatile LONG g_shrine_charge_on = 1;
+// Freebie-scan collider negative cache (direct-mapped; col pointer -> last checked ms).
+static uintptr_t g_fb_cache_col[16384] = {};
+static uint64_t  g_fb_cache_ts[16384] = {};
+static int g_oc_rr = 0, g_cs_rr = 0;
+
+// Add a candidate pointer to a fixed list under g_oc_lock: dedupe, append until full, then
+// round-robin replace so stale entries from earlier runs get recycled.
+static void merge_cand(uintptr_t* arr, int& cnt, int max, int& rr, uintptr_t v) {
+    for (int i = 0; i < cnt; i++) if (arr[i] == v) return;
+    if (cnt < max) { arr[cnt++] = v; return; }
+    if (max > 0) { arr[(rr++) % max] = v; }
+}
+
+static bool valid_oc_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    if (rd<uint64_t>(a + 8) != 0) return false;                     // monitor
+    if (!rd<uintptr_t>(a + Off::OBJ_CACHED_PTR)) return false;      // native object alive
+    int ct = rd<int>(a + Off::OPENCHEST_TYPE_FIELD);
+    if (ct < 0 || ct > 2) return false;
+    if (rd<uint8_t>(a + Off::OPENCHEST_PICKEDUP_FIELD) != 0) return false;
+    float ready = rd<float>(a + Off::OPENCHEST_READY_FIELD);
+    if (!(ready == ready) || ready < -1.0f || ready > 1e12f) return false;
+    return true;
+}
+
+static bool valid_cs_for(uintptr_t a, uintptr_t klass) {
+    if (!klass || rd<uintptr_t>(a) != klass) return false;
+    if (rd<uint64_t>(a + 8) != 0) return false;
+    if (!rd<uintptr_t>(a + Off::OBJ_CACHED_PTR)) return false;
+    float base = rd<float>(a + Off::CS_CHARGE_TIME_FIELD);
+    if (!(base > 0.0f) || base > 1e6f) return false;
+    float cur = rd<float>(a + Off::CS_CURRENT_CHARGE_FIELD);
+    if (cur == cur && (cur < -0.001f || cur > 1e6f)) return false;
+    float prog = rd<float>(a + Off::CS_PROGRESS_FIELD);
+    if (!(prog >= 0.0f) || prog > 1.001f) return false;
+    if (rd<uint8_t>(a + Off::CS_COMPLETED_FIELD) > 1) return false;
+    if (rd<uint8_t>(a + Off::CS_REWARD_GIVEN_FIELD) > 1) return false;
+    if (rd<uint8_t>(a + Off::CS_IN_RANGE_FIELD) > 1) return false;
+    return true;
+}
+
+// One heap sweep collecting matches for two class pointers (OpenChest + ChargeShrine).
+template <typename F1, typename F2>
+static void scan_heap_two(uint64_t n1, F1 v1, std::vector<uintptr_t>& o1, size_t max1,
+                          uint64_t n2, F2 v2, std::vector<uintptr_t>& o2, size_t max2,
+                          size_t max_region = 0x20000000) {
+    uintptr_t addr = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    const size_t CHUNK = 8 * 1024 * 1024;
+    std::vector<uint8_t> buf;
+    while (addr < 0x7FFFFFFFFFFFULL) {
+        bool done1 = !n1 || o1.size() >= max1;
+        bool done2 = !n2 || o2.size() >= max2;
+        if (done1 && done2) break;
+        if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
+        uintptr_t base = (uintptr_t)mbi.BaseAddress;
+        size_t size = mbi.RegionSize;
+        DWORD p = mbi.Protect & 0xFF;
+        bool priv_rw = (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+                        (p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                         p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) &&
+                        size > 0 && size <= max_region);
+        if (priv_rw) {
+            size_t off = 0;
+            while (off + 8 <= size) {
+                if (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) return;
+                done1 = !n1 || o1.size() >= max1;
+                done2 = !n2 || o2.size() >= max2;
+                if (done1 && done2) break;
+                size_t req = std::min(CHUNK, size - off);
+                buf.resize(req);
+                // ReadProcessMemory (self) instead of memcpy: a region freed concurrently by a
+                // stage transition makes RPM return FALSE instead of faulting in ucrtbase!memmove.
+                SIZE_T got = 0;
+                if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(base + off), buf.data(), req, &got) || got < 8)
+                    break;
+                size_t n = (size_t)got;
+                for (size_t i = 0; i + 8 <= n; i += 8) {
+                    uint64_t q = 0;
+                    memcpy(&q, buf.data() + i, 8);
+                    uintptr_t cand = base + off + i;
+                    if (n1 && !done1 && q == n1 && v1(cand)) {
+                        bool dup = false;
+                        for (auto x : o1) if (x == cand) { dup = true; break; }
+                        if (!dup) o1.push_back(cand);
+                        done1 = o1.size() >= max1;
+                    }
+                    if (n2 && !done2 && q == n2 && v2(cand)) {
+                        bool dup = false;
+                        for (auto x : o2) if (x == cand) { dup = true; break; }
+                        if (!dup) o2.push_back(cand);
+                        done2 = o2.size() >= max2;
+                    }
+                    if (done1 && done2) break;
+                }
+                if (done1 && done2) break;
+                if (n < CHUNK) break;
+                off += n - 8;
+            }
+        }
+        uintptr_t next = base + size;
+        if (next <= addr) break;
+        addr = next;
+    }
+}
+
+static DWORD WINAPI scanner_thread(LPVOID) {
+    bool prev_in_run = false;
+    bool did_oc_sweep = false;
+    uint64_t last_oc_scan = 0;
+    while (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 1000) == WAIT_TIMEOUT) {
+        if (!g_ga) continue;
+        uintptr_t pst = resolve_class(Off::SLOT_POTATO, "Potato");
+        uintptr_t psb = pst ? rd<uintptr_t>(pst + Off::KLASS_STATIC_FIELDS) : 0;
+        bool in_run = psb && rd<uint32_t>(psb + Off::POTATO_IS_RUNNING) != 0;
+        if (in_run && !prev_in_run) {
+            InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr);
+            InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
+            last_oc_scan = 0; // run the fallback sweep once for objects whose Awake ran pre-inject
+            LONG gen = InterlockedIncrement(&g_run_generation);
+            log_line("scanner: run started (generation %ld)", gen);
+        } else if (!in_run && prev_in_run) {
+            // Keep hook/fallback candidates across runs: pooled instances stay at the same
+            // addresses and stale pointers are filtered by valid_oc_for/valid_cs_for.
+            log_line("scanner: run ended");
+        }
+        prev_in_run = in_run;
+        if (!in_run) continue;
+
+        if (!g_ph_klass_shared) g_ph_klass_shared = resolve_class(Off::SLOT_PLAYER_HEALTH, "PlayerHealth");
+        if (g_ph_klass_shared) {
+            uintptr_t ph = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr, nullptr);
+            bool valid = ph && valid_ph_for(ph, g_ph_klass_shared);
+            if (ph && !valid) {
+                InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr);
+                log_line("scanner: PlayerHealth 0x%llx invalidated, rescanning", (unsigned long long)ph);
+                ph = 0;
+            }
+            if (!valid) {
+                uintptr_t k = g_ph_klass_shared;
+                uintptr_t found = scan_for_qword((uint64_t)k, [k](uintptr_t a) { return valid_ph_for(a, k); });
+                if (found) {
+                    InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, (PVOID)found);
+                    log_line("scanner: PlayerHealth = 0x%llx", (unsigned long long)found);
+                } else {
+                    log_line("scanner: PlayerHealth not found");
+                }
+            }
+        }
+        if (WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) break;
+
+        if (!g_dp_klass_shared) g_dp_klass_shared = il2cpp_class("", "DetectPickups");
+        if (g_dp_klass_shared) {
+            uintptr_t dp = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr, nullptr);
+            bool valid = dp && valid_dp_for(dp, g_dp_klass_shared);
+            if (dp && !valid) {
+                InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
+                log_line("scanner: DetectPickups 0x%llx invalidated, rescanning", (unsigned long long)dp);
+                dp = 0;
+            }
+            if (!valid) {
+                uintptr_t k = g_dp_klass_shared;
+                uintptr_t found = scan_for_qword((uint64_t)k, [k](uintptr_t a) { return valid_dp_for(a, k); });
+                if (found) {
+                    InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, (PVOID)found);
+                    log_line("scanner: DetectPickups = 0x%llx", (unsigned long long)found);
+                } else {
+                    log_line("scanner: DetectPickups not found");
+                }
+            }
+        }
+        if (WaitForSingleObject(g_scan_stop_evt, 0) == WAIT_OBJECT_0) break;
+
+        // Monster-drop chest (OpenChest) + ChargeShrine candidates - one throttled heap sweep.
+        bool want_oc = InterlockedCompareExchange(&g_auto_freebies_on, 0, 0) != 0;
+        bool want_cs = InterlockedCompareExchange(&g_shrine_charge_on, 0, 0) != 0;
+        if (want_oc || want_cs) {
+            uint64_t now = GetTickCount64();
+            int oc_n = 0, cs_n = 0;
+            AcquireSRWLockShared(&g_oc_lock);
+            oc_n = g_oc_cand_count; cs_n = g_cs_cand_count;
+            ReleaseSRWLockShared(&g_oc_lock);
+            // Awake hooks register new instances; the expensive heap sweep only runs once per
+            // process, or again if a category is still empty (e.g. mid-run hot-swap).
+            bool need_sweep = !did_oc_sweep || (want_oc && oc_n == 0) || (want_cs && cs_n == 0);
+            if (need_sweep && now - last_oc_scan >= 15000) {
+                last_oc_scan = now;
+                did_oc_sweep = true;
+                if (want_oc && !g_oc_klass_shared)
+                    g_oc_klass_shared = il2cpp_class(Off::OPENCHEST_CLASS_NS, Off::OPENCHEST_CLASS_NAME);
+                if (want_cs && !g_cs_klass_shared)
+                    g_cs_klass_shared = il2cpp_class(Off::CHARGESHRINE_CLASS_NS, Off::CHARGESHRINE_CLASS_NAME);
+                uintptr_t k_oc = want_oc ? g_oc_klass_shared : 0;
+                uintptr_t k_cs = want_cs ? g_cs_klass_shared : 0;
+                if (k_oc || k_cs) {
+                    std::vector<uintptr_t> found_oc, found_cs;
+                    double sw0 = qpc_ms();
+                    scan_heap_two((uint64_t)k_oc, [k_oc](uintptr_t a) { return valid_oc_for(a, k_oc); }, found_oc, 64,
+                                  (uint64_t)k_cs, [k_cs](uintptr_t a) { return valid_cs_for(a, k_cs); }, found_cs, 128);
+                    double swe = qpc_ms() - sw0;
+                    if (swe >= 50.0) log_line("scanner: oc/cs fallback heap sweep %.0f ms", swe);
+                    AcquireSRWLockExclusive(&g_oc_lock);
+                    if (want_oc) for (uintptr_t v : found_oc) merge_cand(g_oc_cands, g_oc_cand_count, 64, g_oc_rr, v);
+                    if (want_cs) for (uintptr_t v : found_cs) merge_cand(g_cs_cands, g_cs_cand_count, 128, g_cs_rr, v);
+                    ReleaseSRWLockExclusive(&g_oc_lock);
+                    static int last_oc_logged = -1, last_cs_logged = -1;
+                    if (want_oc && (int)found_oc.size() != last_oc_logged) {
+                        last_oc_logged = (int)found_oc.size();
+                        log_line("scanner: OpenChest candidates = %d", last_oc_logged);
+                    }
+                    if (want_cs && (int)found_cs.size() != last_cs_logged) {
+                        last_cs_logged = (int)found_cs.size();
+                        log_line("scanner: ChargeShrine candidates = %d", last_cs_logged);
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Powerup spawn request queue: menu buttons run on the render thread, spawning happens on the
+// game's main thread inside the DetectInteractables::Update hook (Unity API safe).
+// ---------------------------------------------------------------------------
+static int g_pu_queue[64];
+static volatile LONG g_pu_head = 0;
+static volatile LONG g_pu_tail = 0;
+static volatile LONG g_in_run_flag = 0;
+
+static void queue_powerup_request(int ePickup) {
+    if (!InterlockedCompareExchange(&g_in_run_flag, 0, 0)) {
+        log_line("powerup spawn ignored: not in a run");
+        return;
+    }
+    LONG t = InterlockedCompareExchange(&g_pu_tail, 0, 0);
+    LONG h = InterlockedCompareExchange(&g_pu_head, 0, 0);
+    if (t - h >= 64) return;
+    g_pu_queue[t & 63] = ePickup;
+    InterlockedIncrement(&g_pu_tail);
+    log_line("powerup spawn requested: EPickup %d", ePickup);
+}
+
+// ---------------------------------------------------------------------------
+// Trainer state
+// ---------------------------------------------------------------------------
+static void (__fastcall* oTryInteract)(void*, void*) = nullptr; // original DetectInteractables::TryInteract
+
+struct Trainer {
+    bool  god_mode = true;
+    float speed = 2.0f;
+    float interact = 100.0f;
+    float pickup = 500.0f;
+    bool  skip_chests = true;
+    bool  pause_on_menu = false;
+    bool  auto_freebies = true;   // auto-collect free interactables (pots, shrines, keys, ...)
+    bool  enemy_noclip = true;    // disable Player<->Enemy collision (enemies don't push/hit by contact)
+    bool  shrine_charge = true;   // every ChargeShrine thinks the player is in range (auto-charges)
+    bool  smart_interact = true;  // E priority: free -> affordable paid best->worst -> traders last
+    float damage_mult = 10000.0f; // number of +10% damage steps (0 = off, 10000 = AUTO: min steps to kill)
+    bool  perma_stonks = true;    // keep the Stonks powerup effect active permanently
+    bool  bunnyhop = true;        // holding Space jumps again as soon as possible after landing
+    bool  free_chests = false;    // chests cost 0 gold (price display 0, no gold deducted on purchase)
+    bool  free_interactions = true; // all gold costs 0 (summons, microwaves, shrines, level-up banish/refresh/skip, chests); trader buys stay paid
+    bool  auto_chests = true;     // auto-open affordable chests in range, best quality (corrupt>ghost>normal, free first) to worst
+    float enemy_difficulty = 0.0f; // 0 = default/native difficulty (no modification); 1..600 = override EStat.Difficulty %
+    float luck = 0.0f;            // 0 = default/native luck (no modification); 1..1000 = override EStat.Luck %
+
+    // classes
+    uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
+    uintptr_t potato_static = 0;
+    uint64_t last_chest_class_scan = 0;
+
+    // auto-collect freebies classes + bookkeeping
+    uintptr_t fb_pot = 0, fb_banana = 0, fb_magnet = 0, fb_moai = 0, fb_tumble = 0;
+    uintptr_t fb_gift = 0, fb_cagekey = 0, fb_boombox = 0, fb_unlock = 0, fb_cage = 0;
+    bool freebie_class_logged[10] = {};
+    uintptr_t freebie_recent[64] = {};
+    int freebie_recent_i = 0;
+    uint64_t last_freebie_scan = 0;
+    uint64_t last_freebie_class_scan = 0;
+    int freebies_collected = 0;
+    int freebie_log_budget = 40;
+    int interact_event_log_budget = 20;
+
+    // monster-drop chest auto-open bookkeeping
+    uintptr_t openchest_klass = 0;
+    uintptr_t my_time_static = 0;
+    uint64_t last_dropped_chest_scan = 0;
+    int dropped_chests = 0;
+    int dropped_chest_log_budget = 40;
+
+    // enemy no-clip bookkeeping
+    int  layer_player = -1, layer_enemy = -1;
+    bool noclip_active = false;
+
+    // charge shrine bookkeeping
+    uintptr_t chargeshrine_klass = 0;
+    uint64_t last_shrine_force = 0;
+    int shrines_forced = 0;
+    int shrine_log_budget = 40;
+
+    // powerup auto-pickup magnet + spawner bookkeeping
+    bool      auto_magnet_patched = false;
+    uint8_t   auto_magnet_orig[2] = {};
+    uintptr_t pickup_mgr_klass = 0;
+    int powerups_spawned = 0;
+
+    // Borgar ("burger") auto-collect bookkeeping (hooked Borgar::Update -> live instances only)
+    int burgers_collected = 0;
+    int burger_log_budget = 20;
+    bool borgar_cache_ok = false;
+    float borgar_player_pos[3] = { 0, 0, 0 };
+    uintptr_t borgar_ph = 0;
+    int borgar_maxhp = 0;
+
+    // smart E interaction priority bookkeeping
+    uintptr_t shady_klass = 0, microwave_klass = 0;
+    uintptr_t menu_klasses[4] = {};    // menu-opening shrines (Balance, Moai) -> tier 2
+    int       menu_class_count = 0;
+    uintptr_t special_klasses[16] = {}; // boss spawners / portals / crypts / fight triggers -> tier 3
+    int       special_class_count = 0;
+    bool      smart_classes_resolved = false;
+    int smart_interact_log_budget = 80;
+    int smart_interact_count = 0;
+
+    // damage boost diagnostics (for status)
+    uint64_t dmg_hits = 0, dmg_onehit = 0, dmg_boosted = 0;
+    double   dmg_last_step = 0.0;
+
+    // perma Stonks bookkeeping
+    uint64_t last_stonks_refresh = 0;
+    int stonks_refreshes = 0;
+    int stonks_log_budget = 10;
+
+    // instances
+    uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
+    LONG last_run_gen = 0;
+
+    // speed bookkeeping
+    bool  mv_has = false;
+    float mv_base[3] = { 0, 0, 0 };
+    float mv_written[3] = { 0, 0, 0 };
+
+    // interact bookkeeping
+    bool  di_has = false;
+    float di_base = 0, di_written = 0;
+
+    // health
+    bool    damage_patched = false;
+    uint8_t damage_orig = 0;
+
+    // pickup hook
+    bool      pickup_patched = false;
+    uint8_t   pickup_orig[2][5] = {};
+    uint8_t   pickup_cave_orig[16] = {};
+    float     pickup_code_value = -1.0f;
+    uintptr_t pickup_applied_collider = 0;
+    float     pickup_applied_value = 0.0f;
+
+    // auto-open affordable chests bookkeeping
+    uint64_t last_auto_chest = 0;
+    int auto_chests_opened = 0;
+    int auto_chest_log_budget = 40;
+
+    // free chests price-counter reset bookkeeping
+    uintptr_t money_util_klass = 0;
+    uint64_t  last_free_chest_price_reset = 0;
+    int       free_chest_price_reset_logs = 0;
+
+    // chest filter
+    bool     chest_patched = false;
+    uint8_t  chest_vt_orig[8] = {};
+    uint8_t  chest_cave_orig[16] = {};
+    uint64_t last_chest_scan = 0;
+
+    // settings persistence
+    bool settings_loaded = false;
+    uint32_t settings_hash = 0;
+    uint64_t settings_dirty_time = 0;
+
+    // status
+    int last_hp = 0, last_max_hp = 0;
+    char status[768] = "starting...";
+    char err[256] = "";
+
+    uint32_t settings_signature() {
+        uint32_t h = 2166136261u;
+        auto mix = [&](const void* p, size_t n) {
+            const uint8_t* b = (const uint8_t*)p;
+            for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
+        };
+        mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
+        mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
+        mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
+        mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
+        mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
+        mix(&auto_chests, 1);
+        return h;
+    }
+
+    void load_settings() {
+        FILE* f = fopen(SETTINGS_PATH, "r");
+        if (!f) return;
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            char key[64] = {}, val[128] = {};
+            if (sscanf(line, "%63[^=]=%127s", key, val) != 2) continue;
+            int iv = atoi(val);
+            float fv = (float)atof(val);
+            if (!strcmp(key, "god_mode")) god_mode = iv != 0;
+            else if (!strcmp(key, "speed")) speed = fminf(10.0f, fmaxf(1.0f, fv));
+            else if (!strcmp(key, "interact")) interact = fminf(500.0f, fmaxf(1.0f, fv));
+            else if (!strcmp(key, "pickup")) pickup = fminf(2000.0f, fmaxf(0.0f, fv));
+            else if (!strcmp(key, "skip_chests")) skip_chests = iv != 0;
+            else if (!strcmp(key, "pause_on_menu")) pause_on_menu = iv != 0;
+            else if (!strcmp(key, "auto_freebies")) auto_freebies = iv != 0;
+            else if (!strcmp(key, "enemy_noclip")) enemy_noclip = iv != 0;
+            else if (!strcmp(key, "shrine_charge")) shrine_charge = iv != 0;
+            else if (!strcmp(key, "smart_interact")) smart_interact = iv != 0;
+            else if (!strcmp(key, "damage_mult")) damage_mult = fminf(10000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "perma_stonks")) perma_stonks = iv != 0;
+            else if (!strcmp(key, "bunnyhop")) bunnyhop = iv != 0;
+            else if (!strcmp(key, "free_chests")) free_chests = iv != 0;
+            else if (!strcmp(key, "free_interactions")) free_interactions = iv != 0;
+            else if (!strcmp(key, "auto_chests")) auto_chests = iv != 0;
+            else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+        }
+        fclose(f);
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d",
+                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
+                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
+                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0);
+    }
+
+    void save_settings() {
+        FILE* f = fopen(SETTINGS_PATH, "w");
+        if (!f) return;
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\n",
+                god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
+                auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
+                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0);
+        fclose(f);
+    }
+
+    bool valid_health(uintptr_t a) { return ph_klass && valid_ph_for(a, ph_klass); }
+
+    bool valid_interact(uintptr_t a) {
+        if (!di_klass || rd<uintptr_t>(a) != di_klass) return false;
+        if (!rd<uintptr_t>(a + Off::DI_CACHED_PTR)) return false;
+        uint32_t mask = rd<uint32_t>(a + Off::DI_LAYER_MASK);
+        if ((mask & Off::EXPECTED_DI_MASK_BITS) != Off::EXPECTED_DI_MASK_BITS) return false;
+        float r = rd<float>(a + Off::DI_RANGE);
+        return r > 0.05f && r < 1e6f;
+    }
+
+    void resolve_classes() {
+        if (!pm_klass) pm_klass = resolve_class(Off::SLOT_PLAYER_MOVEMENT, "PlayerMovement");
+        if (!pmv_klass) pmv_klass = il2cpp_class("Assets.Scripts.Player.Movement", "PlayerMovementValues");
+        if (!ph_klass) ph_klass = resolve_class(Off::SLOT_PLAYER_HEALTH, "PlayerHealth");
+        if (!potato_klass) {
+            potato_klass = resolve_class(Off::SLOT_POTATO, "Potato");
+            if (potato_klass) potato_static = rd<uintptr_t>(potato_klass + Off::KLASS_STATIC_FIELDS);
+        }
+        if (!di_klass) di_klass = resolve_class(Off::SLOT_DETECT_INTERACTABLES, "DetectInteractables");
+        if (!dp_klass) {
+            dp_klass = il2cpp_class("", "DetectPickups");
+            if (dp_klass) log_line("class DetectPickups = 0x%llx", (unsigned long long)dp_klass);
+        }
+        if (!chest_klass) {
+            chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
+            if (chest_klass) {
+                log_line("class InteractableChest = 0x%llx", (unsigned long long)chest_klass);
+            } else {
+                uint64_t now = GetTickCount64();
+                if (now - last_chest_class_scan >= 3000) {
+                    last_chest_class_scan = now;
+                    chest_klass = find_chest_klass_by_scan();
+                    log_line("chest klass scan: %s (0x%llx)",
+                             chest_klass ? "found" : "not found", (unsigned long long)chest_klass);
+                }
+            }
+        }
+    }
+
+    // Fallback InteractableChest lookup (does not depend on il2cpp_class_from_name):
+    // find the class name string in the same metadata region as di_klass, then find the
+    // Il2CppClass that references it with matching namespace and CanInteract vtable slot.
+    uintptr_t find_chest_klass_by_scan() {
+        if (!di_klass) return 0;
+        uintptr_t di_name_ptr = rd<uintptr_t>(di_klass + Off::KLASS_NAME_PTR);
+        if (!di_name_ptr) return 0;
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery((LPCVOID)di_name_ptr, &mbi, sizeof(mbi))) return 0;
+        uintptr_t sbase = (uintptr_t)mbi.BaseAddress;
+        size_t ssize = mbi.RegionSize;
+        if (!(ssize > 0 && ssize <= 0x4000000)) return 0;
+        std::vector<uint8_t> sbuf(ssize);
+        if (!readable(sbase, ssize)) return 0;
+        memcpy(sbuf.data(), (void*)sbase, ssize);
+        const char* cname = Off::CHEST_CLASS_NAME;
+        size_t clen = strlen(cname);
+        size_t found_off = (size_t)-1;
+        for (size_t i = 0; i + clen + 1 <= ssize; i++) {
+            if (sbuf[i] == cname[0] && memcmp(sbuf.data() + i, cname, clen) == 0 && sbuf[i + clen] == 0) {
+                found_off = i;
+                break;
+            }
+        }
+        if (found_off == (size_t)-1) return 0;
+        uint64_t nameaddr = (uint64_t)(sbase + found_off);
+        uint64_t expected_vt = (uint64_t)(g_ga + Off::BASEINTERACTABLE_CANINTERACT_RVA);
+        uintptr_t K = 0;
+        // scan the metadata region containing di_klass first (fast), then all private RW regions
+        auto check_region = [&](uintptr_t rb, size_t rs) -> uintptr_t {
+            if (!(rs > 0 && rs <= 0x20000000) || !readable(rb, rs)) return 0;
+            std::vector<uint8_t> buf(rs);
+            memcpy(buf.data(), (void*)rb, rs);
+            for (size_t i = 0; i + 8 <= rs; i += 8) {
+                if (memcmp(buf.data() + i, &nameaddr, 8) != 0) continue;
+                if (i < 0x10) continue;
+                uintptr_t kc = rb + i - 0x10;
+                uintptr_t ns = rd<uintptr_t>(kc + 0x18);
+                if (!ns || !readable(ns, 1)) continue;
+                char nsbuf[128];
+                if (!read_cstr(ns, nsbuf, sizeof(nsbuf))) continue;
+                if (strcmp(nsbuf, Off::CHEST_CLASS_NAMESPACE) != 0) continue;
+                if (rd<uint64_t>(kc + Off::CHEST_VTABLE_CANINTERACT_PTR) != expected_vt) continue;
+                return kc;
+            }
+            return 0;
+        };
+        uintptr_t dkl = di_klass;
+        if (VirtualQuery((LPCVOID)dkl, &mbi, sizeof(mbi))) {
+            K = check_region((uintptr_t)mbi.BaseAddress, mbi.RegionSize);
+            if (!K) {
+                // try the larger region around the name string
+                if (VirtualQuery((LPCVOID)di_name_ptr, &mbi, sizeof(mbi)))
+                    K = check_region((uintptr_t)mbi.BaseAddress, mbi.RegionSize);
+            }
+            if (K) return K;
+        }
+        // fallback: all private RW regions
+        uintptr_t addr = 0;
+        while (addr < 0x7FFFFFFFFFFFULL) {
+            if (!VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi))) break;
+            uintptr_t b = (uintptr_t)mbi.BaseAddress;
+            size_t sz = mbi.RegionSize;
+            DWORD p = mbi.Protect & 0xFF;
+            bool priv_rw = (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+                            (p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                             p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) &&
+                            sz > 0 && sz <= 0x20000000);
+            if (priv_rw) {
+                K = check_region(b, sz);
+                if (K) return K;
+            }
+            uintptr_t next = b + sz;
+            if (next <= addr) break;
+            addr = next;
+        }
+        return 0;
+    }
+
+    void unpatch_damage() {
+        if (!g_ga) return;
+        if (damage_patched) {
+            uint8_t orig = damage_orig ? damage_orig : 0x40; // full prologue starts 40 53 56 57
+            write_mem(g_ga + Off::DAMAGE_RVA, &orig, 1, true);
+            damage_patched = false;
+        }
+    }
+
+    void apply_health() {
+        if (!ph_klass) return;
+        uintptr_t shared = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr, nullptr);
+        if (shared && (!ph_addr || shared != ph_addr || !valid_health(ph_addr))) ph_addr = shared;
+        if (!ph_addr || !valid_health(ph_addr)) {
+            if (damage_patched && !god_mode) unpatch_damage();
+            return;
+        }
+        int hp = rd<int>(ph_addr + Off::PH_HP);
+        int mx = rd<int>(ph_addr + Off::PH_MAX_HP);
+        last_hp = hp; last_max_hp = mx;
+        if (god_mode) {
+            if (!damage_patched) {
+                uintptr_t pa = g_ga + Off::DAMAGE_RVA;
+                uint8_t cur = rd<uint8_t>(pa);
+                if (cur != 0xC3) {
+                    damage_orig = cur;
+                    if (write_mem(pa, "\xC3", 1, true)) damage_patched = true;
+                } else damage_patched = true;
+            }
+            if (mx > 0 && hp != mx) write_mem(ph_addr + Off::PH_HP, &mx, 4);
+        } else {
+            unpatch_damage();
+        }
+    }
+
+    void apply_speed() {
+        if (pm_klass) {
+            uintptr_t st = rd<uintptr_t>(pm_klass + Off::KLASS_STATIC_FIELDS);
+            uintptr_t inst = st ? rd<uintptr_t>(st + Off::PM_STATIC_INSTANCE) : 0;
+            if (!inst || rd<uintptr_t>(inst) != pm_klass) { pm_inst = 0; mv_addr = 0; }
+            else {
+                uintptr_t mv = rd<uintptr_t>(inst + Off::PM_MOVEMENT_VALUES);
+                if (mv && rd<uintptr_t>(mv) != 0) {
+                    if (!pmv_klass) {
+                        char nm[64];
+                        if (klass_name(rd<uintptr_t>(mv), nm, sizeof(nm)) && strcmp(nm, "PlayerMovementValues") == 0)
+                            pmv_klass = rd<uintptr_t>(mv);
+                    }
+                    if (!pmv_klass || rd<uintptr_t>(mv) == pmv_klass) { pm_inst = inst; mv_addr = mv; }
+                    else mv_addr = 0;
+                } else mv_addr = 0;
+            }
+        }
+        if (!mv_addr) return;
+        const uintptr_t offs[3] = { Off::PMV_MOVE_SPEED, Off::PMV_MAX_RUN_SPEED, Off::PMV_SLIDE_FORCE };
+        float cur[3];
+        for (int i = 0; i < 3; i++) cur[i] = rd<float>(mv_addr + offs[i]);
+        if (speed <= 1.0001f) {
+            if (mv_has) {
+                bool dif = false;
+                for (int i = 0; i < 3; i++) if (mv_written[i] != mv_base[i]) dif = true;
+                if (dif) {
+                    for (int i = 0; i < 3; i++) write_mem(mv_addr + offs[i], &mv_base[i], 4);
+                    memcpy(mv_written, mv_base, sizeof(mv_base));
+                }
+            }
+            return;
+        }
+        if (!mv_has) {
+            memcpy(mv_base, cur, sizeof(cur));
+            memcpy(mv_written, cur, sizeof(cur));
+            mv_has = true;
+        }
+        // Detect game-side rewrites (stat update / character switch / Init()): rebase.
+        for (int i = 0; i < 3; i++) {
+            float tol = fmaxf(0.01f, fabsf(mv_written[i]) * 0.002f);
+            if (fabsf(cur[i] - mv_written[i]) > tol) mv_base[i] = cur[i];
+        }
+        float tgt[3];
+        for (int i = 0; i < 3; i++) tgt[i] = mv_base[i] * speed;
+        for (int i = 0; i < 3; i++) {
+            float tol = fmaxf(1e-4f, fabsf(tgt[i]) * 1e-6f);
+            if (fabsf(cur[i] - tgt[i]) > tol) write_mem(mv_addr + offs[i], &tgt[i], 4);
+        }
+        memcpy(mv_written, tgt, sizeof(tgt));
+    }
+
+    void apply_interact() {
+        if (!di_addr || !valid_interact(di_addr)) return;
+        float cur = rd<float>(di_addr + Off::DI_RANGE);
+        if (interact <= 1.0001f) {
+            if (di_has && di_written != di_base) {
+                write_mem(di_addr + Off::DI_RANGE, &di_base, 4);
+                di_written = di_base;
+            }
+            return;
+        }
+        if (!di_has) {
+            di_base = di_written = cur;
+            di_has = true;
+        }
+        float tol = fmaxf(0.01f, fabsf(di_written) * 0.002f);
+        if (fabsf(cur - di_written) > tol) di_base = cur;
+        float tgt = fminf(di_base * interact, 50000.0f);
+        float dt = fmaxf(1e-4f, fabsf(tgt) * 1e-6f);
+        if (fabsf(cur - tgt) > dt) write_mem(di_addr + Off::DI_RANGE, &tgt, 4);
+        di_written = tgt;
+    }
+
+    static void fill_pickup_code(uint8_t code[16], float radius) {
+        memset(code, 0xCC, 16);
+        uint32_t bits = 0;
+        memcpy(&bits, &radius, 4);
+        code[0] = 0xB8; // mov eax, imm32
+        memcpy(code + 1, &bits, 4);
+        code[5] = 0x66; code[6] = 0x0F; code[7] = 0x6E; code[8] = 0xC0; // movd xmm0, eax
+        code[9] = 0xC3; // ret
+    }
+
+    void unpatch_pickup() {
+        if (!g_ga) return;
+        if (pickup_patched) {
+            for (int i = 0; i < 2; i++) write_mem(g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i], pickup_orig[i], 5, true);
+            write_mem(g_ga + Off::PICKUP_CODE_CAVE_RVA, pickup_cave_orig, 16, true);
+            pickup_patched = false;
+            pickup_code_value = -1.0f;
+        }
+    }
+
+    void apply_pickup() {
+        if (pickup <= 0.0f) { if (pickup_patched) unpatch_pickup(); return; }
+        uintptr_t cave = g_ga + Off::PICKUP_CODE_CAVE_RVA;
+        if (!pickup_patched) {
+            uint8_t cur_cave[16];
+            if (!readable(cave, 16)) return;
+            memcpy(cur_cave, (void*)cave, 16);
+            bool all_cc = true;
+            for (int i = 0; i < 16; i++) if (cur_cave[i] != 0xCC) all_cc = false;
+            if (all_cc) {
+                uint8_t origs[2][5];
+                for (int i = 0; i < 2; i++) {
+                    uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                    if (!readable(site, 5)) return;
+                    memcpy(origs[i], (void*)site, 5);
+                    if (origs[i][0] != 0xE8) return;
+                    int32_t rel = 0; memcpy(&rel, origs[i] + 1, 4);
+                    if ((uintptr_t)(site + 5 + rel) != g_ga + Off::PICKUP_GETSTAT_RVA) return;
+                }
+                uint8_t code[16]; fill_pickup_code(code, pickup);
+                if (!write_mem(cave, code, 16, true)) return;
+                int written = 0;
+                for (int i = 0; i < 2; i++) {
+                    uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                    uint8_t patch[5]; patch[0] = 0xE8;
+                    int32_t rel = (int32_t)(cave - (site + 5));
+                    memcpy(patch + 1, &rel, 4);
+                    if (!write_mem(site, patch, 5, true)) {
+                        // revert partial patch
+                        for (int j = 0; j < written; j++)
+                            write_mem(g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[j], origs[j], 5, true);
+                        write_mem(cave, cur_cave, 16, true);
+                        return;
+                    }
+                    written++;
+                }
+                memcpy(pickup_orig, origs, sizeof(origs));
+                memcpy(pickup_cave_orig, cur_cave, 16);
+                pickup_patched = true;
+                pickup_code_value = pickup;
+                return;
+            }
+            // Cave is not CC: maybe a previous overlay instance left our hook installed (e.g.,
+            // rapid hot-swap race). Adopt it if the cave contains our stub and both call sites
+            // still point at the cave; reconstruct the original E8 calls to GetStat.
+            if (cur_cave[0] != 0xB8 || cur_cave[5] != 0x66 || cur_cave[6] != 0x0F ||
+                cur_cave[7] != 0x6E || cur_cave[8] != 0xC0 || cur_cave[9] != 0xC3) return;
+            for (int i = 10; i < 16; i++) if (cur_cave[i] != 0xCC) return;
+            for (int i = 0; i < 2; i++) {
+                uintptr_t site = g_ga + Off::PICKUP_GETSTAT_CALL_RVAS[i];
+                if (!readable(site, 5)) return;
+                uint8_t b[5]; memcpy(b, (void*)site, 5);
+                if (b[0] != 0xE8) return;
+                int32_t rel = 0; memcpy(&rel, b + 1, 4);
+                if ((uintptr_t)(site + 5 + rel) != cave) return;
+                int32_t orel = (int32_t)((g_ga + Off::PICKUP_GETSTAT_RVA) - (site + 5));
+                pickup_orig[i][0] = 0xE8; memcpy(pickup_orig[i] + 1, &orel, 4);
+            }
+            memset(pickup_cave_orig, 0xCC, 16);
+            uint32_t bits = 0; memcpy(&bits, cur_cave + 1, 4);
+            float cur_radius = 0.0f; memcpy(&cur_radius, &bits, 4);
+            pickup_patched = true;
+            pickup_code_value = cur_radius;
+            log_line("pickup hook adopted from existing patch (radius=%.0f)", cur_radius);
+            // fall through to rewrite the encoded radius if it differs from the current setting
+        }
+        if (pickup_code_value != pickup) {
+            uint8_t code[16]; fill_pickup_code(code, pickup);
+            if (write_mem(cave, code, 16, true)) pickup_code_value = pickup;
+        }
+    }
+
+    // Push the pickup radius live into DetectPickups' SphereCollider (main thread only).
+    bool unity_obj_dead(uintptr_t obj) {
+        typedef bool (__fastcall *ObjEqFn)(void*, void*);
+        return ((ObjEqFn)(g_ga + Off::UNITY_OP_EQUALITY_RVA))((void*)obj, nullptr);
+    }
+
+    void apply_pickup_collider() {
+        if (pickup > 0.0f && pickup_patched) {
+            uintptr_t shared = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr, nullptr);
+            if (shared && shared != dp_addr) dp_addr = shared;
+            if (!dp_addr || !dp_klass || rd<uintptr_t>(dp_addr) != dp_klass) return;
+            uintptr_t col = rd<uintptr_t>(dp_addr + Off::DP_COLLIDER_FIELD);
+            if (!col || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) return;
+            if (pickup_applied_collider == col && pickup_applied_value == pickup) return;
+            // Final liveness check via UnityEngine.Object.op_Equality(obj, null) before touching
+            // the native collider (a destroyed/stale wrapper would crash in set_radius_Injected).
+            if (unity_obj_dead(dp_addr) || unity_obj_dead(col)) {
+                dp_addr = 0;
+                return;
+            }
+            typedef void (__fastcall *SetRadiusFn)(void*, float);
+            ((SetRadiusFn)(g_ga + Off::SPHERECOLLIDER_SET_RADIUS_RVA))((void*)col, pickup);
+            pickup_applied_collider = col;
+            pickup_applied_value = pickup;
+            log_line("pickup collider pushed: dp=0x%llx col=0x%llx radius=%.0f",
+                     (unsigned long long)dp_addr, (unsigned long long)col, pickup);
+        } else if (pickup <= 0.0f && pickup_applied_collider) {
+            // pickup hook has already been unpatched in apply_pickup(), so GetStat returns base
+            uintptr_t col = pickup_applied_collider;
+            if (rd<uintptr_t>(col + Off::OBJ_CACHED_PTR) && !unity_obj_dead(col)) {
+                typedef float (__fastcall *GetStatFn)(int, void*);
+                float base = ((GetStatFn)(g_ga + Off::PICKUP_GETSTAT_RVA))(Off::DP_PICKUP_STAT_ID, nullptr);
+                if (base > 0.0f && base < 1000.0f) {
+                    typedef void (__fastcall *SetRadiusFn)(void*, float);
+                    ((SetRadiusFn)(g_ga + Off::SPHERECOLLIDER_SET_RADIUS_RVA))((void*)col, base);
+                }
+            }
+            pickup_applied_collider = 0;
+            pickup_applied_value = 0.0f;
+        }
+    }
+
+    void unpatch_chests() {
+        if (!chest_klass || !g_ga) return;
+        if (chest_patched) {
+            write_mem(chest_klass + Off::CHEST_VTABLE_CANINTERACT_PTR, chest_vt_orig, 8, true);
+            write_mem(g_ga + Off::CHEST_FILTER_CODE_CAVE_RVA, chest_cave_orig, 16, true);
+            chest_patched = false;
+        }
+    }
+
+    // Free chests / free interactions: keep MoneyUtility.chestsPurchased at 0 while enabled so
+    // opening free chests never inflates chest prices or ShadyGuy trader prices (both use it).
+    void apply_free_chests(uint64_t now) {
+        if (!(free_chests || free_interactions) || !g_ga) return;
+        if (now - last_free_chest_price_reset < 200) return;
+        last_free_chest_price_reset = now;
+        if (!money_util_klass)
+            money_util_klass = il2cpp_class("Assets.Scripts.Inventory__Items__Pickups.GoldAndMoney", "MoneyUtility");
+        if (!money_util_klass) return;
+        uintptr_t st = rd<uintptr_t>(money_util_klass + Off::KLASS_STATIC_FIELDS);
+        if (!st || !readable(st + 0x4C, 4)) return;
+        int n = rd<int>(st + 0x48); // MoneyUtility.chestsPurchased (static field +0x48)
+        if (n != 0) {
+            int zero = 0;
+            write_mem(st + 0x48, &zero, 4);
+            if (free_chest_price_reset_logs < 10) {
+                free_chest_price_reset_logs++;
+                log_line("free chests: reset price counter chestsPurchased %d -> 0", n);
+            }
+        }
+    }
+
+    void apply_chests(uint64_t now) {
+        if (!skip_chests) { if (chest_patched) unpatch_chests(); return; }
+        if (chest_patched) return;
+        if (now - last_chest_scan < 2000) return;
+        last_chest_scan = now;
+        if (!chest_klass) return;
+        uintptr_t slot = chest_klass + Off::CHEST_VTABLE_CANINTERACT_PTR;
+        uintptr_t cave = g_ga + Off::CHEST_FILTER_CODE_CAVE_RVA;
+        uint8_t cur_vt[8], cur_cave[16];
+        if (!readable(slot, 8) || !readable(cave, 16)) return;
+        memcpy(cur_vt, (void*)slot, 8);
+        memcpy(cur_cave, (void*)cave, 16);
+        uintptr_t expected = g_ga + Off::BASEINTERACTABLE_CANINTERACT_RVA;
+        uintptr_t cur_vt_val = 0;
+        memcpy(&cur_vt_val, cur_vt, 8);
+        uint8_t code[16];
+        memset(code, 0xCC, 16);
+        code[0] = 0xE9;
+        int32_t rel = (int32_t)((g_ga + Off::CHEST_CANAFFORD_RVA) - (cave + 5));
+        memcpy(code + 1, &rel, 4);
+        if (cur_vt_val == cave) {
+            // already patched (leftover from a prior overlay instance): adopt
+            if (memcmp(cur_cave, code, 16) != 0) {
+                snprintf(err, sizeof(err), "chest cave unexpected (already patched?)");
+                return;
+            }
+            memcpy(chest_vt_orig, &expected, 8);
+            memset(chest_cave_orig, 0xCC, 16);
+            chest_patched = true;
+            err[0] = 0;
+            return;
+        }
+        if (cur_vt_val != expected) {
+            snprintf(err, sizeof(err), "chest filter: unexpected vtable slot value");
+            return;
+        }
+        bool all_cc = true;
+        for (int i = 0; i < 16; i++) if (cur_cave[i] != 0xCC) all_cc = false;
+        if (!all_cc) { snprintf(err, sizeof(err), "chest filter: cave not free padding"); return; }
+        if (!write_mem(cave, code, 16, true)) return;
+        uintptr_t cave_ptr = cave;
+        if (!write_mem(slot, &cave_ptr, 8, true)) { write_mem(cave, cur_cave, 16, true); return; }
+        memcpy(chest_vt_orig, cur_vt, 8);
+        memcpy(chest_cave_orig, cur_cave, 16);
+        chest_patched = true;
+        err[0] = 0;
+    }
+
+    // ---- auto-collect free interactables -----------------------------------
+    uintptr_t try_freebie_class(const char* ns, const char* name, uintptr_t interact_rva,
+                                bool& logged, const char* label) {
+        uintptr_t K = il2cpp_class(ns, name);
+        if (!K) return 0;
+        uintptr_t vt = rd<uintptr_t>(K + Off::DI_VTABLE_INTERACT_PTR);
+        if (vt != g_ga + interact_rva) {
+            if (!logged) {
+                logged = true;
+                log_line("freebie %s: vtable mismatch got 0x%llx expected 0x%llx (disabled)",
+                         label, (unsigned long long)vt, (unsigned long long)(g_ga + interact_rva));
+            }
+            return 0;
+        }
+        if (!logged) {
+            logged = true;
+            log_line("freebie class %s = 0x%llx (Interact 0x%llx)",
+                     label, (unsigned long long)K, (unsigned long long)interact_rva);
+        }
+        return K;
+    }
+
+    void resolve_freebie_classes() {
+        if (!g_ga) return;
+        if (!fb_pot) fb_pot = try_freebie_class(Off::POT_CLASS_NS, Off::POT_CLASS_NAME, Off::POT_INTERACT_RVA, freebie_class_logged[0], "pot");
+        if (!fb_banana) fb_banana = try_freebie_class("", "InteractableBananarang", Off::BANANARANG_INTERACT_RVA, freebie_class_logged[1], "bananarang");
+        if (!fb_magnet) fb_magnet = try_freebie_class("", "InteractableShrineMagnet", Off::SHRINE_MAGNET_INTERACT_RVA, freebie_class_logged[2], "shrine_magnet");
+        if (!fb_moai) fb_moai = try_freebie_class("", "InteractableShrineMoai", Off::SHRINE_MOAI_INTERACT_RVA, freebie_class_logged[3], "shrine_moai");
+        if (!fb_tumble) fb_tumble = try_freebie_class("", "InteractableTumbleWeed", Off::TUMBLEWEED_INTERACT_RVA, freebie_class_logged[4], "tumbleweed");
+        if (!fb_gift) fb_gift = try_freebie_class("", "InteractableGift", Off::GIFT_INTERACT_RVA, freebie_class_logged[5], "gift");
+        if (!fb_cagekey) fb_cagekey = try_freebie_class("", "InteractableCageKey", Off::CAGEKEY_INTERACT_RVA, freebie_class_logged[6], "cage_key");
+        if (!fb_boombox) fb_boombox = try_freebie_class("", "InteractableBoombox", Off::BOOMBOX_INTERACT_RVA, freebie_class_logged[7], "boombox");
+        if (!fb_unlock) fb_unlock = try_freebie_class("", "InteractableUnlock", Off::UNLOCK_INTERACT_RVA, freebie_class_logged[8], "unlock");
+        if (!fb_cage) fb_cage = try_freebie_class("", "InteractableCage", Off::CAGE_INTERACT_RVA, freebie_class_logged[9], "cage");
+    }
+
+    const char* freebie_label(uintptr_t k, bool* is_pot) {
+        if (is_pot) *is_pot = false;
+        if (!k) return nullptr;
+        if (k == fb_pot) { if (is_pot) *is_pot = true; return "pot"; }
+        if (k == fb_banana) return "bananarang";
+        if (k == fb_magnet) return "shrine_magnet";
+        if (k == fb_moai) return "shrine_moai";
+        if (k == fb_tumble) return "tumbleweed";
+        if (k == fb_gift) return "gift";
+        if (k == fb_cagekey) return "cage_key";
+        if (k == fb_boombox) return "boombox";
+        if (k == fb_unlock) return "unlock";
+        if (k == fb_cage) return "cage";
+        return nullptr;
+    }
+
+    bool freebie_recent_has(uintptr_t p) const {
+        for (int i = 0; i < 64; i++) if (freebie_recent[i] == p) return true;
+        return false;
+    }
+    void freebie_recent_add(uintptr_t p) {
+        freebie_recent[freebie_recent_i & 63] = p;
+        freebie_recent_i++;
+    }
+
+    // Replicate the static DetectInteractables event (Action<BaseInteractable,bool>) that
+    // TryInteract invokes after every normal E interaction. Quest/stats trackers (Pots, Moais,
+    // Magnet Shrines, Boomboxes, ...) subscribe to it, so direct Interact() calls from the
+    // auto-collect scanner must fire it too or those counters stay 0.
+    void notify_interact(uintptr_t comp, bool ok) {
+        if (!g_ga) return;
+        if (!di_klass) di_klass = resolve_class(Off::SLOT_DETECT_INTERACTABLES, "DetectInteractables");
+        if (!di_klass) return;
+        uintptr_t st = rd<uintptr_t>(di_klass + Off::KLASS_STATIC_FIELDS);
+        uintptr_t del = st ? rd<uintptr_t>(st) : 0;
+        if (!del || !readable(del + 0x48, 8)) return;
+        uintptr_t fn = rd<uintptr_t>(del + 0x18);
+        void* rcx = (void*)rd<uintptr_t>(del + 0x40);
+        void* r9 = (void*)rd<uintptr_t>(del + 0x28);
+        if (!fn || !readable(fn, 4)) return;
+        typedef void (__fastcall* InteractEvtFn)(void*, void*, uint8_t, void*);
+        ((InteractEvtFn)fn)(rcx, (void*)comp, ok ? (uint8_t)1 : (uint8_t)0, r9);
+        if (interact_event_log_budget > 0) {
+            interact_event_log_budget--;
+            log_line("interact event fired: 0x%llx ok=%d", (unsigned long long)comp, ok ? 1 : 0);
+        }
+    }
+
+    // Scan colliders around the player (same call FixedUpdate makes) and call virtual CanInteract +
+    // Interact on whitelisted free classes. Main thread only.
+    void auto_freebies_scan(void* di_self, uint64_t now) {
+        if (!auto_freebies || !di_self || !g_ga) return;
+        if (now - last_freebie_scan < 400) return;
+        last_freebie_scan = now;
+        double t_scan0 = qpc_ms(), t_cls = 0, t_ovl = 0;
+        static uint64_t diag_last = 0;
+        bool diag = (now - diag_last >= 30000);
+        if (diag) diag_last = now;
+        if (now - last_freebie_class_scan >= 2000) {
+            last_freebie_class_scan = now;
+            resolve_freebie_classes();
+        }
+        t_cls = qpc_ms();
+        if (!fb_pot && !fb_banana && !fb_magnet && !fb_moai && !fb_tumble &&
+            !fb_gift && !fb_cagekey && !fb_boombox && !fb_unlock && !fb_cage) return;
+
+        float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
+        if (!mask) mask = 0x21200u;
+
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef void* (__fastcall* GetCompFn)(void*, void*);
+        typedef void  (__fastcall* InitMethodFn)(void*);
+        typedef bool  (__fastcall* CanInteractFn)(void*, void*);
+        typedef bool  (__fastcall* InteractFn)(void*, void*);
+
+        // MethodInfo* for GameObject.GetComponent<BaseInteractable>() (lazy metadata slot).
+        // Validate the pointer before calling the generated generic body (it dereferences
+        // [mi+0x38] immediately; a stale/uninitialized slot crashed GameAssembly+0x72393A).
+        uintptr_t mislot = g_ga + Off::GET_COMPONENT_MI_SLOT_RVA;
+        auto mi_valid = [](uintptr_t p) -> bool {
+            if (p < 0x10000 || !readable(p, 0x40)) return false;
+            uintptr_t fn = rd<uintptr_t>(p);
+            return fn && readable(fn, 4);
+        };
+        uintptr_t mi = rd<uintptr_t>(mislot);
+        if (!mi_valid(mi)) {
+            ((InitMethodFn)(g_ga + Off::IL2CPP_INIT_METHOD_RVA))((void*)mislot);
+            mi = rd<uintptr_t>(mislot);
+        }
+        if (!mi_valid(mi)) {
+            if (diag) log_line("freebie scan: MI slot not ready (0x%llx)", (unsigned long long)mi);
+            return;
+        }
+
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) {
+            if (diag) log_line("freebie scan: transform null");
+            return;
+        }
+        float pos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(pos, tr, nullptr);
+
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(pos, radius, (int)mask, 0);
+        t_ovl = qpc_ms();
+        if (!arr || !readable(arr + 0x18, 4)) {
+            if (diag) log_line("freebie scan: OverlapSphere arr=%p pos=(%.1f,%.1f,%.1f) r=%.1f mask=0x%x",
+                               (void*)arr, pos[0], pos[1], pos[2], radius, mask);
+            return;
+        }
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) {
+            if (diag) log_line("freebie scan: bad len=%d arr=%p pos=(%.1f,%.1f,%.1f) r=%.1f",
+                               len, (void*)arr, pos[0], pos[1], pos[2], radius);
+            return;
+        }
+
+        // Bulk-copy the collider pointer array once (one RPM) instead of per-element rd().
+        size_t arr_bytes = (size_t)len * 8;
+        if (!readable(arr + 0x20, arr_bytes)) return;
+        std::vector<uintptr_t> cols((size_t)len);
+        SIZE_T cols_got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), arr_bytes, &cols_got) ||
+            cols_got < arr_bytes) return;
+
+        int done = 0, pots_done = 0, base_n = 0, free_n = 0, cache_hits = 0, cache_miss = 0;
+        for (int i = 0; i < len && done < 16; i++) {
+            uintptr_t col = cols[i];
+            if (!col) continue;
+            // Negative cache: a collider already checked in the last 8s is almost never a
+            // newly-spawned freebie; skipping GetGameObject/GetComponent keeps the scan cheap
+            // when OverlapSphere returns hundreds of colliders (radius 2500).
+            uint32_t h = (uint32_t)(((col >> 4) * 2654435761u) >> 18) & 16383u;
+            if (g_fb_cache_col[h] == col && now - g_fb_cache_ts[h] < 8000) { cache_hits++; continue; }
+            cache_miss++;
+            if (!readable(col + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
+            if (!go || !readable(go + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(go + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) { g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now; continue; }
+            base_n++;
+            uintptr_t k = rd<uintptr_t>(comp);
+            bool is_pot = false;
+            const char* label = freebie_label(k, &is_pot);
+            if (!label) { g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now; continue; }
+            free_n++;
+            if (is_pot && pots_done >= 4) continue;
+            if (freebie_recent_has(comp)) { g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now; continue; }
+
+            // Virtual CanInteract (BaseInteractable default true; Cage checks key, Boombox checks unused)
+            uintptr_t can_fn = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_PTR);
+            uintptr_t can_mi = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_INFO);
+            if (can_fn && readable(can_fn, 4)) {
+                if (!((CanInteractFn)can_fn)((void*)comp, (void*)can_mi)) { g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now; continue; }
+            }
+            uintptr_t fn = rd<uintptr_t>(k + Off::DI_VTABLE_INTERACT_PTR);
+            uintptr_t info = rd<uintptr_t>(k + Off::DI_VTABLE_INTERACT_INFO);
+            if (!fn || !readable(fn, 4)) { g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now; continue; }
+
+            g_fb_cache_col[h] = col;
+            g_fb_cache_ts[h] = now;
+            freebie_recent_add(comp);
+            bool interacted = ((InteractFn)fn)((void*)comp, (void*)info);
+            notify_interact(comp, interacted);
+            if (is_pot) pots_done++;
+            done++;
+            freebies_collected++;
+            if (freebie_log_budget > 0) {
+                freebie_log_budget--;
+                log_line("auto-collect: %s (0x%llx) [%d]",
+                         label, (unsigned long long)comp, freebies_collected);
+            }
+        }
+        if (diag) {
+            double t_end = qpc_ms();
+            log_line("freebie scan diag: pos=(%.1f,%.1f,%.1f) r=%.1f mask=0x%x colliders=%d base=%d free=%d done=%d hits=%d miss=%d ms=%.2f (cls=%.2f ovl=%.2f loop=%.2f)",
+                     pos[0], pos[1], pos[2], radius, mask, len, base_n, free_n, done, cache_hits, cache_miss,
+                     t_end - t_scan0, t_cls - t_scan0, t_ovl - t_cls, t_end - t_ovl);
+        }
+    }
+
+    // ---- enemy no-clip -------------------------------------------------------
+    // Disables Player<->Enemy layer collision so enemies cannot push/pin the player (same engine
+    // call the game uses for damage i-frames). Independent of god mode; re-asserted every tick
+    // because the game itself resets the pair when its i-frame window ends.
+    bool resolve_layer_name(const char* name, int* out_layer) {
+        if (!g_ga) return false;
+        typedef void* (*StringNewFn)(const char*);
+        auto string_new = (StringNewFn)GetProcAddress((HMODULE)g_ga, "il2cpp_string_new");
+        if (!string_new) string_new = (StringNewFn)(g_ga + Off::IL2CPP_STRING_NEW_RVA);
+        typedef int (__fastcall* NameToLayerFn)(void*, void*);
+        void* s = string_new(name);
+        if (!s) return false;
+        int layer = ((NameToLayerFn)(g_ga + Off::LAYERMASK_NAMETOLAYER_RVA))((void*)s, nullptr);
+        if (layer < 0 || layer > 31) return false;
+        *out_layer = layer;
+        log_line("noclip: layer %s = %d", name, layer);
+        return true;
+    }
+
+    void apply_enemy_noclip() {
+        if (layer_player < 0 || layer_enemy < 0) {
+            if (layer_player < 0) resolve_layer_name("Player", &layer_player);
+            if (layer_enemy < 0) resolve_layer_name("Enemy", &layer_enemy);
+            if (layer_player < 0 || layer_enemy < 0 || layer_player == layer_enemy) return;
+        }
+        typedef void (__fastcall* IgnoreLayerFn)(int, int, uint8_t, void*);
+        auto fn = (IgnoreLayerFn)(g_ga + Off::IGNORE_LAYER_COLLISION_RVA);
+        if (enemy_noclip) {
+            fn(layer_player, layer_enemy, 1, nullptr);
+            if (!noclip_active) {
+                noclip_active = true;
+                log_line("noclip: ON (Player layer %d <-> Enemy layer %d collision ignored)",
+                         layer_player, layer_enemy);
+            }
+        } else if (noclip_active) {
+            fn(layer_player, layer_enemy, 0, nullptr);
+            noclip_active = false;
+            log_line("noclip: OFF (Player<->Enemy collision restored)");
+        }
+    }
+
+    void restore_noclip_on_shutdown() {
+        if (!noclip_active) return;
+        if (layer_player < 0 || layer_enemy < 0 || layer_player == layer_enemy || !g_ga) return;
+        typedef void (__fastcall* IgnoreLayerFn)(int, int, uint8_t, void*);
+        ((IgnoreLayerFn)(g_ga + Off::IGNORE_LAYER_COLLISION_RVA))(layer_player, layer_enemy, 0, nullptr);
+        noclip_active = false;
+    }
+
+    // Monster-drop chests (OpenChest): trigger-based chests dropped by enemies. Normally the
+    // player must touch them; we open ready ones anywhere on the map by calling the game's own
+    // skip-animation path (ChestUtility::OpenChestNoAnimation), deactivating the object and firing
+    // OpenChest.A_Open (item effects such as Credit Card Green subscribe to it). Main thread only.
+    void auto_dropped_chests_scan(uint64_t now) {
+        if (!auto_freebies || !g_ga) return;
+        if (now - last_dropped_chest_scan < 300) return;
+        last_dropped_chest_scan = now;
+        if (!openchest_klass) {
+            openchest_klass = il2cpp_class(Off::OPENCHEST_CLASS_NS, Off::OPENCHEST_CLASS_NAME);
+            if (openchest_klass) {
+                uintptr_t st = rd<uintptr_t>(openchest_klass + Off::KLASS_STATIC_FIELDS);
+                uintptr_t del = st ? rd<uintptr_t>(st) : 0;
+                log_line("openchest class = 0x%llx static=%llx A_Open=%llx",
+                         (unsigned long long)openchest_klass, (unsigned long long)st,
+                         (unsigned long long)del);
+            }
+        }
+        if (!openchest_klass) return;
+
+        uintptr_t cands[64];
+        int n = 0;
+        AcquireSRWLockShared(&g_oc_lock);
+        n = g_oc_cand_count;
+        if (n > 64) n = 64;
+        for (int i = 0; i < n; i++) cands[i] = g_oc_cands[i];
+        ReleaseSRWLockShared(&g_oc_lock);
+        if (n <= 0) return;
+
+        if (!my_time_static) {
+            uintptr_t mk = resolve_class(Off::SLOT_MY_TIME, "MyTime");
+            if (mk) my_time_static = rd<uintptr_t>(mk + Off::KLASS_STATIC_FIELDS);
+        }
+        float now_time = my_time_static ? rd<float>(my_time_static + Off::MYTIME_TIME_FIELD) : 0.0f;
+
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef bool  (__fastcall* ActiveSelfFn)(void*, void*);
+        typedef void  (__fastcall* SetActiveFn)(void*, uint8_t, void*);
+        typedef void  (__fastcall* OpenNoAnimFn)(int, void*);
+
+        int done = 0;
+        for (int i = 0; i < n && done < 16; i++) {
+            uintptr_t c = cands[i];
+            bool ok = c && readable(c, 0x30) && rd<uintptr_t>(c) == openchest_klass &&
+                      rd<uint64_t>(c + 8) == 0 && rd<uintptr_t>(c + 0x10) != 0 &&
+                      rd<uint8_t>(c + Off::OPENCHEST_PICKEDUP_FIELD) == 0;
+            int ctype = ok ? rd<int>(c + Off::OPENCHEST_TYPE_FIELD) : -1;
+            if (!ok || ctype < 0 || ctype > 2) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)c, nullptr);
+            if (!go || !((ActiveSelfFn)(g_ga + Off::GAMEOBJECT_GET_ACTIVE_SELF_RVA))((void*)go, nullptr)) continue;
+            float ready = rd<float>(c + Off::OPENCHEST_READY_FIELD);
+            if (now_time > 0.0f && ready == ready && ready > now_time) continue; // wait out drop delay
+
+            // Grant the chest item via the game's own no-animation path.
+            ((OpenNoAnimFn)(g_ga + Off::CHEST_OPEN_NO_ANIM_RVA))(ctype, nullptr);
+            // Deactivate the chest object.
+            ((SetActiveFn)(g_ga + Off::GAMEOBJECT_SET_ACTIVE_RVA))((void*)go, 0, nullptr);
+            // Fire OpenChest.A_Open (static Action) exactly like OpenChest::OnTriggerStay does.
+            uintptr_t st = rd<uintptr_t>(openchest_klass + Off::KLASS_STATIC_FIELDS);
+            uintptr_t del = st ? rd<uintptr_t>(st) : 0;
+            if (del && readable(del + 0x48, 8)) {
+                uintptr_t fn = rd<uintptr_t>(del + 0x18);
+                uintptr_t rdx = rd<uintptr_t>(del + 0x28);
+                uintptr_t rcx = rd<uintptr_t>(del + 0x40);
+                if (fn && readable(fn, 4)) ((void (__fastcall*)(void*, void*))fn)((void*)rcx, (void*)rdx);
+            }
+            uint8_t one = 1;
+            write_mem(c + Off::OPENCHEST_PICKEDUP_FIELD, &one, 1);
+            done++;
+            dropped_chests++;
+            if (dropped_chest_log_budget > 0) {
+                dropped_chest_log_budget--;
+                log_line("auto-open dropped chest: type=%d (0x%llx) [%d]",
+                         ctype, (unsigned long long)c, dropped_chests);
+            }
+        }
+    }
+
+    // ChargeShrine: force the "player in zone" byte (+0x12D) on every live shrine so they charge
+    // even when the player is far away; Update() then fills chargeProgress and completes them,
+    // which pops the upgrade reward encounter (EncounterWindows::AddEncounter(1)).
+    void apply_charge_shrines(uint64_t now) {
+        if (!shrine_charge || !g_ga) return;
+        if (now - last_shrine_force < 250) return;
+        last_shrine_force = now;
+        if (!chargeshrine_klass) {
+            chargeshrine_klass = il2cpp_class(Off::CHARGESHRINE_CLASS_NS, Off::CHARGESHRINE_CLASS_NAME);
+            if (chargeshrine_klass)
+                log_line("chargeshine class = 0x%llx", (unsigned long long)chargeshrine_klass);
+        }
+        if (!chargeshrine_klass) return;
+
+        uintptr_t cands[128];
+        int n = 0;
+        AcquireSRWLockShared(&g_oc_lock);
+        n = g_cs_cand_count;
+        if (n > 128) n = 128;
+        for (int i = 0; i < n; i++) cands[i] = g_cs_cands[i];
+        ReleaseSRWLockShared(&g_oc_lock);
+        if (n <= 0) return;
+
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef bool  (__fastcall* ActiveSelfFn)(void*, void*);
+        for (int i = 0; i < n; i++) {
+            uintptr_t c = cands[i];
+            bool ok = c && readable(c + Off::CS_IN_RANGE_FIELD, 1) &&
+                      rd<uintptr_t>(c) == chargeshrine_klass &&
+                      rd<uint64_t>(c + 8) == 0 && rd<uintptr_t>(c + 0x10) != 0;
+            if (!ok) continue;
+            if (rd<uint8_t>(c + Off::CS_COMPLETED_FIELD) != 0) continue;
+            if (rd<uint8_t>(c + Off::CS_REWARD_GIVEN_FIELD) != 0) continue;
+            float base = rd<float>(c + Off::CS_CHARGE_TIME_FIELD);
+            float cur = rd<float>(c + Off::CS_CURRENT_CHARGE_FIELD);
+            float prog = rd<float>(c + Off::CS_PROGRESS_FIELD);
+            if (!(base > 0.0f) || base > 1e6f) continue;
+            if (!(prog >= 0.0f) || prog >= 1.0f) continue;
+            if (!(cur > 0.0f) || cur > 1e6f) {
+                // effective charge duration is normally initialized on trigger enter; use base
+                if (!write_mem(c + Off::CS_CURRENT_CHARGE_FIELD, &base, 4)) continue;
+                cur = base;
+            }
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)c, nullptr);
+            if (!go || !((ActiveSelfFn)(g_ga + Off::GAMEOBJECT_GET_ACTIVE_SELF_RVA))((void*)go, nullptr)) continue;
+            if (rd<uint8_t>(c + Off::CS_IN_RANGE_FIELD) == 0) {
+                uint8_t one = 1;
+                if (!write_mem(c + Off::CS_IN_RANGE_FIELD, &one, 1)) continue;
+                shrines_forced++;
+                if (shrine_log_budget > 0) {
+                    shrine_log_budget--;
+                    log_line("charge shrine in-range forced: 0x%llx base=%.1fs cur=%.1fs prog=%.2f [%d]",
+                             (unsigned long long)c, base, cur, prog, shrines_forced);
+                }
+            }
+        }
+    }
+
+    // ---- powerup auto-pickup magnet ------------------------------------------
+    // Pickup::OnTriggerStay ignores non-XP/Gold pickups farther than 4 units (dist^2 > 16) even
+    // when they overlap the player's huge DetectPickups sphere. NOP the `72 18` (jb) so powerups,
+    // health and silver get pulled exactly like XP/gold within the pickup radius.
+    void apply_auto_magnet(bool on) {
+        if (!g_ga) return;
+        uintptr_t site = g_ga + Off::PICKUP_OTSTAY_JB_RVA;
+        if (on) {
+            if (auto_magnet_patched) return;
+            if (!readable(site, 2)) return;
+            uint8_t b[2];
+            memcpy(b, (void*)site, 2);
+            if (b[0] == 0x90 && b[1] == 0x90) {
+                // already patched (leftover from a previous overlay instance): adopt
+                auto_magnet_orig[0] = 0x72;
+                auto_magnet_orig[1] = 0x18;
+                auto_magnet_patched = true;
+                return;
+            }
+            if (b[0] != 0x72 || b[1] != 0x18) return; // unexpected code, leave untouched
+            uint8_t nop[2] = { 0x90, 0x90 };
+            if (write_mem(site, nop, 2, true)) {
+                auto_magnet_orig[0] = b[0];
+                auto_magnet_orig[1] = b[1];
+                auto_magnet_patched = true;
+                log_line("powerup magnet: OnTriggerStay distance gate NOPed (powerups pulled like XP)");
+            }
+        } else if (auto_magnet_patched) {
+            write_mem(site, auto_magnet_orig, 2, true);
+            auto_magnet_patched = false;
+            log_line("powerup magnet: OnTriggerStay distance gate restored");
+        }
+    }
+
+    void restore_auto_magnet_on_shutdown() {
+        if (auto_magnet_patched && g_ga) {
+            write_mem(g_ga + Off::PICKUP_OTSTAY_JB_RVA, auto_magnet_orig, 2, true);
+            auto_magnet_patched = false;
+        }
+    }
+
+    // ---- powerup spawner (main thread) ---------------------------------------
+    uintptr_t find_pickup_manager() {
+        if (!pickup_mgr_klass) pickup_mgr_klass = il2cpp_class("", "PickupManager");
+        if (pickup_mgr_klass) {
+            uintptr_t st = rd<uintptr_t>(pickup_mgr_klass + Off::KLASS_STATIC_FIELDS);
+            if (st) {
+                uintptr_t cand = rd<uintptr_t>(st + Off::PICKUP_MANAGER_INSTANCE_STATIC_OFF);
+                if (cand && rd<uintptr_t>(cand) == pickup_mgr_klass &&
+                    rd<uintptr_t>(cand + Off::OBJ_CACHED_PTR) != 0)
+                    return cand;
+            }
+        }
+        // fallback: PoolManager static block -> PickupManager instance
+        uintptr_t pool_k = resolve_class(Off::POOL_MANAGER_SLOT, "PoolManager");
+        if (pool_k) {
+            uintptr_t st = rd<uintptr_t>(pool_k + Off::KLASS_STATIC_FIELDS);
+            if (st) {
+                uintptr_t cand = rd<uintptr_t>(st + Off::POOLMGR_PICKUP_MANAGER_OFF);
+                char nm[64];
+                if (cand && rd<uintptr_t>(cand + Off::OBJ_CACHED_PTR) != 0 &&
+                    klass_name(rd<uintptr_t>(cand), nm, sizeof(nm)) && strcmp(nm, "PickupManager") == 0)
+                    return cand;
+            }
+        }
+        return 0;
+    }
+
+    void process_powerup_requests(void* di_self) {
+        if (!g_ga || !di_self) return;
+        LONG h = InterlockedCompareExchange(&g_pu_head, 0, 0);
+        LONG t = InterlockedCompareExchange(&g_pu_tail, 0, 0);
+        if (h == t) return;
+
+        uintptr_t pm = find_pickup_manager();
+        if (!pm) {
+            static uint64_t last_log = 0;
+            uint64_t now = GetTickCount64();
+            if (now - last_log > 5000) {
+                last_log = now;
+                log_line("powerup spawn: PickupManager instance not found (dropping %ld requests)", t - h);
+            }
+            InterlockedExchange(&g_pu_head, t);
+            return;
+        }
+
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* SpawnPickupFn)(void*, int, void*, int, uint8_t, float);
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float base_pos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(base_pos, tr, nullptr);
+
+        int done = 0;
+        while (h != t && done < 16) {
+            int etype = g_pu_queue[h & 63];
+            InterlockedIncrement(&g_pu_head);
+            h++;
+            float pos[3] = { base_pos[0], base_pos[1], base_pos[2] };
+            uintptr_t pk = (uintptr_t)((SpawnPickupFn)(g_ga + Off::PICKUP_MANAGER_SPAWN_RVA))(
+                (void*)pm, etype, pos, 0, 0, 0.0f);
+            done++;
+            powerups_spawned++;
+            log_line("powerup spawned: EPickup %d pickup=0x%llx pos=(%.1f,%.1f,%.1f)",
+                     etype, (unsigned long long)pk, pos[0], pos[1], pos[2]);
+            t = InterlockedCompareExchange(&g_pu_tail, 0, 0);
+        }
+    }
+
+    // ---- smart E interaction priority ---------------------------------------
+    // Hooked from DetectInteractables::TryInteract right before the original runs. Scans all
+    // BaseInteractables in interaction range (the same OverlapSphere FixedUpdate uses) and
+    // replaces currentInteractable with the best actionable target:
+    //   tier 0: free things (free chests Free/FreeCrypt + every other free interactable)
+    //   tier 1: affordable paid things, best quality first
+    //           (chests: Corrupt > Ghost > Normal; microwave: rarity Common<Rare<Epic<Legendary)
+    //   tier 2: trader shop windows (InteractableShadyGuy) last
+    // Unaffordable chests / unusable interactables (CanInteract false) are skipped; if nothing
+    // actionable is in range currentInteractable is cleared so E never sticks on "Can't afford".
+    void select_best_interactable(void* di_self) {
+        if (!smart_interact || !g_ga || !di_self) return;
+        if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
+        if (!shady_klass) {
+            shady_klass = il2cpp_class("", "InteractableShadyGuy");
+            if (shady_klass) log_line("smart E: InteractableShadyGuy class = 0x%llx", (unsigned long long)shady_klass);
+        }
+        if (!microwave_klass) {
+            microwave_klass = il2cpp_class("", "InteractableMicrowave");
+            if (microwave_klass) log_line("smart E: InteractableMicrowave class = 0x%llx", (unsigned long long)microwave_klass);
+        }
+        if (!smart_classes_resolved) {
+            smart_classes_resolved = true;
+            static const char* kMenuNames[] = { "InteractableShrineBalance", "InteractableShrineMoai" };
+            for (const char* nm : kMenuNames) {
+                uintptr_t k = il2cpp_class("", nm);
+                if (k && menu_class_count < 4) menu_klasses[menu_class_count++] = k;
+            }
+            // Progression / encounter triggers: never auto-prioritized over chests/traders; only
+            // picked if nothing else is actionable (mirrors normal E behaviour for portals etc.).
+            static const char* kSpecialNames[] = {
+                "InteractableBossSpawner", "InteractableBossSpawnerFinal",
+                "InteractablePortal", "InteractablePortalFinal",
+                "InteractableCrypt", "InteractableCryptLeave", "InteractableGhostBossLeave",
+                "InteractableCoffin", "InteractableDesertGrave", "InteractableGravestone",
+                "InteractableSkeletonKingStatue", "InteractableCharacterFight", "InteractableEgg",
+            };
+            for (const char* nm : kSpecialNames) {
+                uintptr_t k = il2cpp_class("", nm);
+                if (k && special_class_count < 16) special_klasses[special_class_count++] = k;
+            }
+            log_line("smart E: classes resolved: menu=%d special=%d", menu_class_count, special_class_count);
+        }
+
+        float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
+        if (!mask) mask = 0x21200u;
+
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef void* (__fastcall* GetCompFn)(void*, void*);
+        typedef void  (__fastcall* InitMethodFn)(void*);
+        typedef bool  (__fastcall* CanInteractFn)(void*, void*);
+        typedef bool  (__fastcall* CanAffordFn)(void*, void*);
+        typedef float (__fastcall* GetPriceFn)(void*, void*);
+
+        uintptr_t mislot = g_ga + Off::GET_COMPONENT_MI_SLOT_RVA;
+        uintptr_t mi = rd<uintptr_t>(mislot);
+        if (mi < 0x10000) {
+            ((InitMethodFn)(g_ga + Off::IL2CPP_INIT_METHOD_RVA))((void*)mislot);
+            mi = rd<uintptr_t>(mislot);
+        }
+        if (mi < 0x10000) return;
+
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float ppos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(ppos, tr, nullptr);
+
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
+        if (!arr || !readable(arr + 0x18, 4)) return;
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) return;
+
+        // player gold (for paid microwave affordability)
+        float gold = -1.0f;
+        {
+            uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+            char nm[64];
+            if (mpk && klass_name(mpk, nm, sizeof(nm)) && strcmp(nm, "MyPlayer") == 0) {
+                uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+                uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+                uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+                if (inv) gold = rd<float>(inv + Off::PLAYER_INV_GOLD_OFF);
+            }
+        }
+
+        uintptr_t best_comp = 0;
+        int best_tier = 99, best_q = -1;
+        float best_d2 = 1e30f;
+        const char* best_label = "";
+
+        for (int i = 0; i < len && i < 4096; i++) {
+            uintptr_t col = rd<uintptr_t>(arr + 0x20 + (size_t)i * 8);
+            if (!col) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
+            if (!go) continue;
+            uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            if (unity_obj_dead(comp)) continue;
+
+            uintptr_t k = rd<uintptr_t>(comp);
+            int tier = 0, quality = 0;
+            const char* label = "free";
+            bool is_chest = chest_klass && k == chest_klass;
+            bool is_trader = shady_klass && k == shady_klass;
+            bool is_microwave = microwave_klass && k == microwave_klass;
+            bool is_special = false;
+
+            if (is_chest) {
+                int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
+                if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
+                if (ctype == 2 || ctype == 3) {           // Free / FreeCrypt (price 0)
+                    tier = 0; quality = 0; label = "free_chest";
+                } else {
+                    // paid chest: must be affordable (CanAfford does the real gold check)
+                    if (!((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)comp, nullptr)) continue;
+                    tier = 1;
+                    if (ctype == 1) { quality = 3; label = "corrupt_chest"; }
+                    else if (ctype == 4) { quality = 2; label = "ghost_chest"; }
+                    else { quality = 1; label = "normal_chest"; }
+                }
+            } else {
+                // virtual CanInteract (free things true; Cage needs key; ShadyGuy not done; etc.)
+                uintptr_t can_fn = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_PTR);
+                uintptr_t can_mi = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_INFO);
+                bool can = true;
+                if (can_fn && readable(can_fn, 4))
+                    can = ((CanInteractFn)can_fn)((void*)comp, (void*)can_mi);
+                if (!can) continue;
+                bool is_menu = false;
+                for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
+                for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; break; }
+                if (is_special) {
+                    // Boss spawners / portals / crypts / fight triggers: prioritized BEFORE the
+                    // menu-opening shops/traders (tier 3), but only accepted when the player is
+                    // actually near them (distance cap applied below) so they are never fired
+                    // remotely across the huge interact range.
+                    tier = 2; quality = 0; label = "special";
+                } else if (is_trader) {
+                    tier = 3; quality = 0; label = "trader";
+                } else if (is_menu) {
+                    tier = 3; quality = 1; label = "menu_shrine";
+                } else if (is_microwave) {
+                    float price = ((GetPriceFn)(g_ga + Off::MICROWAVE_GETPRICE_RVA))((void*)comp, nullptr);
+                    if (!(price == price) || price < 0.0f) continue;
+                    if (price > 0.0f && (gold < 0.0f || gold + 0.01f < price)) continue; // can't afford
+                    int rarity = rd<int>(comp + Off::MICROWAVE_RARITY_FIELD);
+                    if (rarity < 0 || rarity > 4) rarity = 0;
+                    tier = 1; quality = rarity; label = "microwave";
+                } else {
+                    tier = 0; quality = 0; label = "free";
+                }
+            }
+
+            if (tier > best_tier) continue;
+            void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)comp, nullptr);
+            if (!ctr) continue;
+            float cpos[3] = { 0.0f, 0.0f, 0.0f };
+            ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+            float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (is_special && d2 > 2500.0f) continue; // only when close (<= 50 units), never remote
+            bool better = false;
+            if (!best_comp) better = true;
+            else if (tier < best_tier) better = true;
+            else if (tier == best_tier) {
+                if (quality > best_q) better = true;
+                else if (quality == best_q && d2 < best_d2) better = true;
+            }
+            if (better) {
+                best_comp = comp; best_tier = tier; best_q = quality; best_d2 = d2; best_label = label;
+            }
+        }
+
+        uintptr_t cur = rd<uintptr_t>((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE);
+        // If the game's own prompt is already on a trader (e.g. Shady Guy) or a menu-opening
+        // shrine, keep it: pressing E should talk to the trader / open the shop instead of
+        // being hijacked to a remote chest or microwave.
+        if (cur && readable(cur, 0x18)) {
+            uintptr_t ck0 = rd<uintptr_t>(cur);
+            bool prefer_cur = shady_klass && ck0 == shady_klass;
+            for (int j = 0; !prefer_cur && j < menu_class_count; j++)
+                if (ck0 == menu_klasses[j]) prefer_cur = true;
+            if (prefer_cur) return;
+        }
+        if (best_comp) {
+            if (cur != best_comp)
+                write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best_comp, 8);
+            smart_interact_count++;
+            if (smart_interact_log_budget > 0) {
+                smart_interact_log_budget--;
+                log_line("smart E: %s (0x%llx) tier=%d q=%d d2=%.1f", best_label,
+                         (unsigned long long)best_comp, best_tier, best_q, best_d2);
+            }
+        } else if (cur) {
+            // Nothing actionable in priority tiers. If the game's own selection is a chest that
+            // can't be afforded (or is already opening), clear it so E never shows "Can't afford";
+            // otherwise leave the game's selection alone (portals / boss spawners / etc. still work
+            // normally when you actually stand next to them).
+            uintptr_t ck = rd<uintptr_t>(cur);
+            if (chest_klass && ck == chest_klass) {
+                bool afford = ((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)cur, nullptr);
+                if (!afford || rd<uint8_t>(cur + Off::CHEST_OPENING_FIELD) != 0) {
+                    uintptr_t zero = 0;
+                    write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &zero, 8);
+                }
+            }
+        }
+    }
+
+    // ---- perma Stonks --------------------------------------------------------
+    // Stonks powerup = temporary status effect (all enemy kills give gold directly). Refresh it
+    // before it expires by calling PlayerStatusEffects.OnPickupTriggered(self, EPickup.Stonks=8)
+    // (the same call a Stonks pickup makes). Instance chain: MyPlayer static+8 -> +0x90
+    // PlayerInventory -> +0x38 PlayerStatusEffects (re-read every time; new runs/new objects).
+    void apply_perma_stonks(uint64_t now) {
+        if (!perma_stonks || !g_ga) return;
+        if (!potato_static || rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) == 0) return;
+        if (now - last_stonks_refresh < 3000) return;
+        last_stonks_refresh = now;
+        uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+        char nm[64];
+        if (!mpk || !klass_name(mpk, nm, sizeof(nm)) || strcmp(nm, "MyPlayer") != 0) return;
+        uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+        uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+        uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+        uintptr_t pse = inv ? rd<uintptr_t>(inv + Off::PLAYER_STATUS_EFFECTS_OFF) : 0;
+        if (!pse || !rd<uintptr_t>(pse + Off::OBJ_CACHED_PTR)) return;
+        if (!klass_name(rd<uintptr_t>(pse), nm, sizeof(nm)) || strcmp(nm, "PlayerStatusEffects") != 0) return;
+        typedef void (__fastcall* OnPickupTriggeredFn)(void*, int);
+        ((OnPickupTriggeredFn)(g_ga + Off::PLAYER_STATUS_ON_PICKUP_TRIGGERED_RVA))((void*)pse, Off::EPICKUP_STONKS);
+        stonks_refreshes++;
+        if (stonks_log_budget > 0) {
+            stonks_log_budget--;
+            log_line("perma stonks: refreshed via OnPickupTriggered(8) [%d]", stonks_refreshes);
+        }
+    }
+
+    // ---- auto-open affordable chests (same priority as smart E: best -> worst) ----
+    // Scans colliders in the interact range every 1000ms, picks the best chest the same way
+    // select_best_interactable does (free chests first, then paid: corrupt q3 > ghost q2 >
+    // normal q1, nearest on ties) and triggers it through the game's own TryInteract path.
+    void auto_chest_scan(void* di_self, uint64_t now) {
+        if (!auto_chests || !g_ga || !di_self) return;
+        if (now - last_auto_chest < 1000) return;
+        last_auto_chest = now;
+        if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
+        if (!chest_klass) return;
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        typedef void* (__fastcall* GetGOFn)(void*, void*);
+        typedef void* (__fastcall* GetCompFn)(void*, void*);
+        typedef void  (__fastcall* InitMethodFn)(void*);
+        typedef bool  (__fastcall* CanAffordFn)(void*, void*);
+        uintptr_t mislot = g_ga + Off::GET_COMPONENT_MI_SLOT_RVA;
+        auto mi_valid = [](uintptr_t p) -> bool {
+            if (p < 0x10000 || !readable(p, 0x40)) return false;
+            uintptr_t fn = rd<uintptr_t>(p);
+            return fn && readable(fn, 4);
+        };
+        uintptr_t mi = rd<uintptr_t>(mislot);
+        if (!mi_valid(mi)) {
+            ((InitMethodFn)(g_ga + Off::IL2CPP_INIT_METHOD_RVA))((void*)mislot);
+            mi = rd<uintptr_t>(mislot);
+        }
+        if (!mi_valid(mi)) return;
+        float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        float r2 = radius * radius;
+        uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
+        if (!mask) mask = 0x21200u;
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float ppos[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(ppos, tr, nullptr);
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
+        if (!arr || !readable(arr + 0x18, 4)) return;
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) return;
+        size_t arr_bytes = (size_t)len * 8;
+        if (!readable(arr + 0x20, arr_bytes)) return;
+        std::vector<uintptr_t> cols((size_t)len);
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), arr_bytes, &got) ||
+            got < arr_bytes) return;
+
+        uintptr_t best = 0;
+        int best_tier = 99, best_q = -1;
+        float best_d2 = 1e30f;
+        const char* best_label = "";
+        for (int i = 0; i < len; i++) {
+            uintptr_t col = cols[i];
+            if (!col || !readable(col + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
+            if (!go || !readable(go + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(go + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            uintptr_t k = rd<uintptr_t>(comp);
+            if (k != chest_klass) continue;
+            if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
+            int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
+            int tier = 1, q = 1;
+            const char* label = "normal_chest";
+            if (ctype == 2 || ctype == 3) { tier = 0; q = 0; label = "free_chest"; }
+            else {
+                if (!((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)comp, nullptr)) continue;
+                if (ctype == 1) { q = 3; label = "corrupt_chest"; }
+                else if (ctype == 4) { q = 2; label = "ghost_chest"; }
+                else { q = 1; label = "normal_chest"; }
+            }
+            if (unity_obj_dead(comp)) continue;
+            void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)comp, nullptr);
+            if (!ctr) continue;
+            float cpos[3] = { 0.0f, 0.0f, 0.0f };
+            ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+            float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > r2) continue;
+            bool better = false;
+            if (!best) better = true;
+            else if (tier < best_tier) better = true;
+            else if (tier == best_tier) {
+                if (q > best_q) better = true;
+                else if (q == best_q && d2 < best_d2) better = true;
+            }
+            if (better) { best = comp; best_tier = tier; best_q = q; best_d2 = d2; best_label = label; }
+        }
+        if (!best) return;
+        write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best, 8);
+        if (oTryInteract) oTryInteract(di_self, nullptr);
+        auto_chests_opened++;
+        if (auto_chest_log_budget > 0) {
+            auto_chest_log_budget--;
+            log_line("auto chest: opened %s q=%d d2=%.1f [%d]", best_label, best_q, best_d2, auto_chests_opened);
+        }
+    }
+
+    // ---- auto-collect Borgars ("burgers") ------------------------------------
+    // Borgars are OnCollisionEnter heal pickups (not Pickup components), so the pickup magnet
+    // never touches them. We hook Borgar::Update (runs every frame on live, active, enabled
+    // instances only) and collect inside the hook while `this` is guaranteed valid - no heap
+    // scanning and no native calls on unverified pointers (old heap-scan version crashed in
+    // UnityPlayer.dll get_gameObject/get_transform on false-positive candidates).
+    // Player position / PlayerHealth / combined max HP are cached from main_thread_tick (same
+    // Unity main thread); Borgar::Update uses the same formula as OnCollisionEnter:
+    // max(flatHeal, ratioHeal * combinedMaxHp), then DestroyBorgar (deactivate + pool release).
+    void update_borgar_cache(void* di_self) {
+        borgar_cache_ok = false;
+        borgar_ph = 0;
+        borgar_maxhp = 0;
+        if (!auto_freebies || !g_ga || !di_self) return;
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        typedef int   (__fastcall* GetMaxHpFn)(void*, void*);
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(di_self, nullptr);
+        if (!tr) return;
+        float pos[3] = { 0, 0, 0 };
+        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(pos, tr, nullptr);
+        uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+        char nm[64];
+        if (!mpk || !klass_name(mpk, nm, sizeof(nm)) || strcmp(nm, "MyPlayer") != 0) return;
+        uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+        uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+        uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+        uintptr_t ph = inv ? rd<uintptr_t>(inv + Off::PLAYER_HEALTH_FROM_INV_OFF) : 0;
+        if (!ph || !rd<uintptr_t>(ph + Off::OBJ_CACHED_PTR)) return;
+        int maxHp = ((GetMaxHpFn)(g_ga + Off::PH_GET_COMBINED_MAX_HP_RVA))((void*)ph, nullptr);
+        if (maxHp < 0) maxHp = 0;
+        borgar_player_pos[0] = pos[0];
+        borgar_player_pos[1] = pos[1];
+        borgar_player_pos[2] = pos[2];
+        borgar_ph = ph;
+        borgar_maxhp = maxHp;
+        borgar_cache_ok = true;
+        static bool logged_cache = false;
+        if (!logged_cache) {
+            logged_cache = true;
+            log_line("borgar cache ready: ph=0x%llx maxhp=%d pos=(%.1f,%.1f,%.1f)",
+                     (unsigned long long)ph, maxHp, pos[0], pos[1], pos[2]);
+        }
+    }
+
+    void sync_run_generation() {
+        LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
+        if (gen != last_run_gen) {
+            last_run_gen = gen;
+            if (gen != 0) {
+                ph_addr = 0; dp_addr = 0;
+                memset(freebie_recent, 0, sizeof(freebie_recent));
+                freebie_recent_i = 0;
+                freebies_collected = 0;
+                last_freebie_scan = 0;
+                last_freebie_class_scan = 0;
+                dropped_chests = 0;
+                last_dropped_chest_scan = 0;
+                shrines_forced = 0;
+                last_shrine_force = 0;
+                last_stonks_refresh = 0;
+                stonks_refreshes = 0;
+                burgers_collected = 0;
+                auto_chests_opened = 0;
+                last_auto_chest = 0;
+                memset(g_fb_cache_col, 0, sizeof(g_fb_cache_col));
+                memset(g_fb_cache_ts, 0, sizeof(g_fb_cache_ts));
+            }
+        }
+    }
+
+    void main_thread_tick(void* di_self, uint64_t now) {
+        if (!g_ga || !g_guard_ok) return;
+        sync_run_generation();
+        static bool logged_first_tick = false;
+        if (!logged_first_tick) {
+            logged_first_tick = true;
+            log_line("main tick: first call di_self=%p ph=%d dp=%d chest=%d god=%d freebies=%d",
+                     di_self, ph_addr ? 1 : 0, dp_addr ? 1 : 0, chest_klass ? 1 : 0, god_mode ? 1 : 0,
+                     auto_freebies ? 1 : 0);
+        }
+        if (di_self && valid_interact((uintptr_t)di_self)) {
+            if (di_addr != (uintptr_t)di_self) { di_addr = (uintptr_t)di_self; di_has = false; }
+        }
+        apply_health();
+        apply_speed();
+        apply_interact();
+        apply_enemy_noclip();
+        apply_pickup();
+        apply_pickup_collider();
+        apply_chests(now);
+        apply_free_chests(now);
+        auto_freebies_scan(di_self, now);
+        auto_dropped_chests_scan(now);
+        apply_charge_shrines(now);
+        apply_auto_magnet(auto_freebies);
+        process_powerup_requests(di_self);
+        apply_perma_stonks(now);
+        update_borgar_cache(di_self);
+        auto_chest_scan(di_self, now);
+    }
+
+    void tick() {
+        if (!settings_loaded) {
+            settings_loaded = true;
+            load_settings();
+            settings_hash = settings_signature();
+        }
+        if (!g_ga) g_ga = (uintptr_t)GetModuleHandleW(L"GameAssembly.dll");
+        if (!g_ga) { snprintf(status, sizeof(status), "GameAssembly.dll not found"); return; }
+        sync_run_generation();
+        resolve_classes();
+        uint64_t now = GetTickCount64();
+
+        // Safety guard: retry while failed, verify/re-assert periodically while active.
+        static uint64_t last_guard_attempt = 0;
+        if (!g_guard_ok) {
+            if (now - last_guard_attempt >= 3000) {
+                last_guard_attempt = now;
+                g_last_guard_log[0] = 0;
+                install_guard();
+            }
+            snprintf(status, sizeof(status), "SAFETY GUARD FAILED - cheats disabled: %s", g_guard_msg);
+            return;
+        } else if (now - last_guard_attempt >= 1000) {
+            last_guard_attempt = now;
+            if (!guard_patches_intact()) {
+                log_line("guard: patches missing - re-installing");
+                g_last_guard_log[0] = 0;
+                install_guard();
+                if (!g_guard_ok) {
+                    snprintf(status, sizeof(status), "SAFETY GUARD LOST - cheats disabled: %s", g_guard_msg);
+                    return;
+                }
+            }
+        }
+
+        uint32_t h = settings_signature();
+        if (h != settings_hash) { settings_hash = h; settings_dirty_time = now; }
+        if (settings_dirty_time && now - settings_dirty_time >= 800) { save_settings(); settings_dirty_time = 0; }
+        InterlockedExchange(&g_auto_freebies_on, auto_freebies ? 1 : 0);
+        InterlockedExchange(&g_shrine_charge_on, shrine_charge ? 1 : 0);
+
+        bool in_run = potato_static && (rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) != 0);
+        InterlockedExchange(&g_in_run_flag, in_run ? 1 : 0);
+        char fb_status[48];
+        if (auto_freebies) snprintf(fb_status, sizeof(fb_status), "auto x%d b%d", freebies_collected, burgers_collected);
+        else snprintf(fb_status, sizeof(fb_status), "off");
+        const char* noclip_status = enemy_noclip ? (noclip_active ? "ON" : "wait") : "off";
+        char stonks_status[32];
+        if (perma_stonks) snprintf(stonks_status, sizeof(stonks_status), "PERMA x%d", stonks_refreshes);
+        else snprintf(stonks_status, sizeof(stonks_status), "off");
+        char ediff_status[24];
+        if (enemy_difficulty >= 0.5f) snprintf(ediff_status, sizeof(ediff_status), "%.0f%%", enemy_difficulty);
+        else strcpy(ediff_status, "off");
+        char luck_status[24];
+        if (luck >= 0.5f) snprintf(luck_status, sizeof(luck_status), "%.0f%%", luck);
+        else strcpy(luck_status, "off");
+        char dstep_s[40];
+        if (dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", dmg_last_step);
+        else snprintf(dstep_s, sizeof(dstep_s), "%.4g", dmg_last_step);
+        int dmg_steps_s = (int)lroundf(damage_mult);
+        if (dmg_steps_s < 0) dmg_steps_s = 0;
+        if (dmg_steps_s > 10000) dmg_steps_s = 10000;
+        snprintf(status, sizeof(status),
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
+                 last_hp, last_max_hp, god_mode ? " [GOD]" : "",
+                 speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
+                 pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
+                         (pickup_patched ? " [hook]" : " [off]"),
+                 noclip_status,
+                 dmg_steps_s, dmg_steps_s >= 10000 ? "(auto)" : "", dstep_s, dmg_last_step * 10.0,
+                 skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
+                 (free_chests || free_interactions) ? " FREE" : "",
+                 dropped_chests,
+                 ediff_status,
+                 luck_status,
+                 free_interactions ? "ON" : "off",
+                 auto_chests_opened,
+                 fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
+                 shrine_charge ? "in-range x" : "off x", shrines_forced,
+                 stonks_status, powerups_spawned, in_run ? 1 : 0);
+
+        static uint64_t last_status_log = 0;
+        if (now - last_status_log >= 3000) {
+            last_status_log = now;
+            log_line("status: %s | err=%s | guard=%s", status, err[0] ? err : "-", g_guard_ok ? "ON" : "FAILED");
+        }
+    }
+
+    void shutdown() {
+        unpatch_damage();
+        restore_noclip_on_shutdown();
+        restore_auto_magnet_on_shutdown();
+        unpatch_pickup();
+        unpatch_chests();
+        if (mv_has && mv_addr) {
+            const uintptr_t offs[3] = { Off::PMV_MOVE_SPEED, Off::PMV_MAX_RUN_SPEED, Off::PMV_SLIDE_FORCE };
+            for (int i = 0; i < 3; i++) write_mem(mv_addr + offs[i], &mv_base[i], 4);
+            mv_has = false;
+        }
+        if (di_has && di_addr) write_mem(di_addr + Off::DI_RANGE, &di_base, 4);
+        di_has = false;
+        if (settings_loaded) save_settings();
+        log_line("shutdown: cheats restored, guard left active (persists until game restart)");
+    }
+};
+
+static Trainer g_trainer;
+static bool g_show_menu = true;
+static float g_saved_timescale = 1.0f;
+static bool g_paused_by_menu = false;
+
+// ---------------------------------------------------------------------------
+// D3D11 Present / ResizeBuffers hook + ImGui
+// ---------------------------------------------------------------------------
+static HMODULE g_hmod = nullptr;
+static volatile LONG g_unload_requested = 0;
+static volatile LONG g_render_done = 0;
+static HANDLE g_render_done_evt = nullptr;
+static HANDLE g_ext_unload_evt = nullptr;
+static LPVOID g_present_target = nullptr;
+static LPVOID g_resize_target = nullptr;
+static LPVOID g_diupdate_target = nullptr;
+static LPVOID g_tryinteract_target = nullptr;
+static LPVOID g_enemydamage_target = nullptr;
+static void (__fastcall* oEnemyDamage)(void*, void*, void*) = nullptr;
+static LPVOID g_movementtick_target = nullptr;
+static void (__fastcall* oMovementTick)(void*, void*) = nullptr;
+static LPVOID g_borgarupdate_target = nullptr;
+static void (__fastcall* oBorgarUpdate)(void*, void*) = nullptr;
+static LPVOID g_ocawake_target = nullptr;
+static void (__fastcall* oOpenChestAwake)(void*, void*) = nullptr;
+static LPVOID g_csawake_target = nullptr;
+static void (__fastcall* oChargeShrineAwake)(void*, void*) = nullptr;
+static LPVOID g_getstat_target = nullptr;
+static float (__fastcall* oGetStatNew)(void*, int, void*) = nullptr;
+static LPVOID g_maxenemies_target = nullptr;
+static int (__fastcall* oGetNumMaxEnemies)(void*, void*) = nullptr;
+static LPVOID g_chestprice_target = nullptr;
+static int (__fastcall* oGetChestPrice)(void*) = nullptr;
+static LPVOID g_chestgetprice_target = nullptr;
+static int (__fastcall* oChestGetPrice)(void*, void*) = nullptr;
+static LPVOID g_chestcanafford_target = nullptr;
+static bool (__fastcall* oChestCanAfford)(void*, void*) = nullptr;
+static LPVOID g_chestinteractstr_target = nullptr;
+static void* (__fastcall* oChestGetInteractString)(void*, void*) = nullptr;
+static LPVOID g_changegold_target = nullptr;
+static void (__fastcall* oChangeGold)(void*, int, unsigned char) = nullptr;
+static volatile LONG g_free_price_ctx = 0;
+static LPVOID g_microwaveinteract_target = nullptr;
+static bool (__fastcall* oMicrowaveInteract)(void*, void*) = nullptr;
+static LPVOID g_microwavegetprice_target = nullptr;
+static float (__fastcall* oMicrowaveGetPrice)(void*, void*) = nullptr;
+static LPVOID g_microwaveinteractstr_target = nullptr;
+static void* (__fastcall* oMicrowaveGetInteractString)(void*, void*) = nullptr;
+static PVOID g_veh_handle = nullptr;
+static void* g_diupdate_orig = nullptr;
+
+static bool g_imgui_ready = false;
+static ID3D11Device* g_dev = nullptr;
+static ID3D11DeviceContext* g_ctx = nullptr;
+static ID3D11RenderTargetView* g_rtv = nullptr;
+static UINT g_rtv_w = 0, g_rtv_h = 0;
+static HWND g_hwnd = nullptr;
+static WNDPROC g_orig_wndproc = nullptr;
+static bool g_insert_prev = false;
+static bool g_f11_prev = false;
+static bool g_menu_was_open = false;
+static int  g_cursor_restore_count = 0;
+static bool g_hotkey_prev[10] = {};
+
+typedef BOOL (WINAPI* PresentFn)(IDXGISwapChain*, UINT, UINT);
+typedef HRESULT (WINAPI* ResizeBuffersFn)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+typedef void (__fastcall* DIUpdateFn)(void*, void*);
+static PresentFn oPresent = nullptr;
+static ResizeBuffersFn oResizeBuffers = nullptr;
+static DIUpdateFn oDIUpdate = nullptr;
+
+static void request_unload() { InterlockedExchange(&g_unload_requested, 1); }
+
+static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (g_imgui_ready && g_show_menu) {
+        if (msg == WM_SETCURSOR) {
+            SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+            return TRUE;
+        }
+        if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return 1;
+    }
+    return CallWindowProcW(g_orig_wndproc, hWnd, msg, wParam, lParam);
+}
+
+static void create_rtv(IDXGISwapChain* sw) {
+    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+    DXGI_SWAP_CHAIN_DESC sd;
+    if (FAILED(sw->GetDesc(&sd))) return;
+    ID3D11Texture2D* back = nullptr;
+    if (SUCCEEDED(sw->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back)) && back) {
+        D3D11_TEXTURE2D_DESC td;
+        back->GetDesc(&td);
+        g_rtv_w = td.Width;
+        g_rtv_h = td.Height;
+        g_dev->CreateRenderTargetView(back, nullptr, &g_rtv);
+        back->Release();
+    }
+}
+
+static void draw_menu() {
+    ImGui::SetNextWindowPos(ImVec2(40, 60), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Megabonk Trainer v1.0.69  [INSERT = hide, F11 = unload]", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
+    ImGui::Separator();
+    ImGui::Checkbox("God mode / full health  (F1)", &g_trainer.god_mode);
+    ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)  (F10)", &g_trainer.enemy_noclip);
+    {
+        int dmg_steps = (int)lroundf(g_trainer.damage_mult);
+        if (dmg_steps < 0) dmg_steps = 0;
+        if (dmg_steps > 10000) dmg_steps = 10000;
+        if (ImGui::SliderInt("Damage boost: +10% steps (0=off, 10000=auto)", &dmg_steps, 0, 10000, "%d steps"))
+            g_trainer.damage_mult = (float)dmg_steps;
+        if (dmg_steps >= 10000)
+            ImGui::TextDisabled("  AUTO: smallest integer +10%% step count that one-shots (no cap, 1x kills untouched)");
+        else
+            ImGui::TextDisabled("  cap x%.2f (+%.0f%% max), only boosts hits that don't already one-shot", 1.0 + 0.1 * dmg_steps, 10.0 * dmg_steps);
+        char dstep_s[40];
+        if (g_trainer.dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", g_trainer.dmg_last_step);
+        else snprintf(dstep_s, sizeof(dstep_s), "%.4g", g_trainer.dmg_last_step);
+        ImGui::TextDisabled("  last boosted hit: +%s steps (+%.0f%% dmg, x%.2f) | hits=%llu 1-shot=%llu boosted=%llu",
+                            dstep_s, g_trainer.dmg_last_step * 10.0, 1.0 + 0.1 * g_trainer.dmg_last_step,
+                            (unsigned long long)g_trainer.dmg_hits, (unsigned long long)g_trainer.dmg_onehit,
+                            (unsigned long long)g_trainer.dmg_boosted);
+    }
+    ImGui::SliderFloat("Movement speed  (F2 +0.5 / F3 -0.5 / F4 reset)", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
+    ImGui::SliderFloat("Interaction range  (F6 x100/off)", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
+    ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
+    ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
+    ImGui::Checkbox("Free chests (price 0, 0 gold deducted on purchase)", &g_trainer.free_chests);
+    ImGui::Checkbox("Free interactions (all gold costs 0: summons, microwaves, shrines, level-up; traders still paid)", &g_trainer.free_interactions);
+    ImGui::Checkbox("Auto-open affordable chests (best to worst: corrupt > ghost > normal, free first; same sorting as smart E)", &g_trainer.auto_chests);
+    ImGui::SliderFloat("Enemy difficulty  (0 = default, 600% = ~700 enemies)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
+    if (g_trainer.enemy_difficulty < 0.5f)
+        ImGui::TextDisabled("  0 = game's own difficulty, no modification");
+    else
+        ImGui::TextDisabled("  overrides EStat.Difficulty to %.0f%% (spawn rate/target count + enemy scaling); enemy cap up to %d",
+                            g_trainer.enemy_difficulty, 400 + (int)(300.0f * g_trainer.enemy_difficulty / 600.0f + 0.5f));
+    ImGui::SliderFloat("Luck  (0 = default, up to 1000%)", &g_trainer.luck, 0.0f, 1000.0f, "%.0f%%");
+    if (g_trainer.luck < 0.5f)
+        ImGui::TextDisabled("  0 = game's own luck, no modification");
+    else
+        ImGui::TextDisabled("  overrides EStat.Luck to %.0f%%", g_trainer.luck);
+    ImGui::Checkbox("Smart E priority: free first -> affordable paid best quality -> traders last", &g_trainer.smart_interact);
+    ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
+    ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests, burgers");
+    ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
+    ImGui::Checkbox("Perma Stonks (Stonks gold powerup effect never expires)", &g_trainer.perma_stonks);
+    ImGui::Checkbox("Bunnyhop (hold Space = jump again as soon as possible)", &g_trainer.bunnyhop);
+    ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerup spawner (spawns at your feet; in-run only)");
+    if (ImGui::Button("Atomic Bomb (Nuke)")) queue_powerup_request(Off::EPICKUP_NUKE);
+    ImGui::SameLine();
+    if (ImGui::Button("Lightning / Rage (dmg + atk speed)")) queue_powerup_request(Off::EPICKUP_RAGE);
+    ImGui::SameLine();
+    if (ImGui::Button("Haste (speed)")) queue_powerup_request(Off::EPICKUP_HASTE);
+    if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
+        queue_powerup_request(Off::EPICKUP_NUKE);
+        queue_powerup_request(Off::EPICKUP_RAGE);
+        queue_powerup_request(Off::EPICKUP_HASTE);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Time Freeze")) queue_powerup_request(Off::EPICKUP_TIME);
+    ImGui::SameLine();
+    if (ImGui::Button("Shield")) queue_powerup_request(Off::EPICKUP_SHIELD);
+    if (ImGui::Button("Stonks (gold)")) queue_powerup_request(Off::EPICKUP_STONKS);
+    ImGui::SameLine();
+    if (ImGui::Button("Magnet (all XP)")) queue_powerup_request(Off::EPICKUP_MAGNET);
+    ImGui::SameLine();
+    if (ImGui::Button("Health")) queue_powerup_request(Off::EPICKUP_HEALTH);
+    ImGui::TextDisabled("  spawned: %d  |  powerups are pulled in like XP while Auto-collect is on (pickup magnet)", g_trainer.powerups_spawned);
+    if (ImGui::Button("Save settings now")) g_trainer.save_settings();
+    ImGui::SameLine();
+    ImGui::TextDisabled("settings auto-save (F5 = rescan)");
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", g_trainer.status);
+    if (g_trainer.err[0]) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", g_trainer.err);
+    ImGui::Separator();
+    if (g_guard_ok)
+        ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "SAFETY GUARD: %s", g_guard_msg);
+    else
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "SAFETY GUARD FAILED: %s", g_guard_msg);
+    ImGui::TextDisabled("Leaderboard upload kill-switch + Sus anti-snitch stay active after unload (until game restart).");
+    ImGui::TextDisabled("Cheats restore on unload (F11).");
+    ImGui::End();
+}
+
+static HRESULT WINAPI hkResizeBuffers(IDXGISwapChain* sw, UINT bc, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) {
+    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+    g_rtv_w = g_rtv_h = 0;
+    return oResizeBuffers(sw, bc, w, h, fmt, flags);
+}
+
+static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
+    if (InterlockedCompareExchange(&g_unload_requested, 0, 0) ||
+        (g_ext_unload_evt && WaitForSingleObject(g_ext_unload_evt, 0) == WAIT_OBJECT_0)) {
+        if (!g_render_done) {
+            if (g_paused_by_menu) { write_time_scale(g_saved_timescale); g_paused_by_menu = false; }
+            if (g_cursor_restore_count > 0) {
+                for (int i = 0; i < g_cursor_restore_count; i++) ShowCursor(FALSE);
+                g_cursor_restore_count = 0;
+            }
+            g_trainer.shutdown();
+            if (g_orig_wndproc && g_hwnd) {
+                SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, (LONG_PTR)g_orig_wndproc);
+                g_orig_wndproc = nullptr;
+            }
+            if (g_imgui_ready) {
+                ImGui_ImplDX11_Shutdown();
+                ImGui_ImplWin32_Shutdown();
+                ImGui::DestroyContext();
+                g_imgui_ready = false;
+            }
+            if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+            if (g_ctx) { g_ctx->Release(); g_ctx = nullptr; }
+            if (g_dev) { g_dev->Release(); g_dev = nullptr; }
+            HRESULT hr = oPresent(sw, sync, flags);
+            InterlockedExchange(&g_render_done, 1);
+            if (g_render_done_evt) SetEvent(g_render_done_evt);
+            return hr;
+        }
+        return oPresent(sw, sync, flags);
+    }
+
+    if (!g_imgui_ready) {
+        if (SUCCEEDED(sw->GetDevice(__uuidof(ID3D11Device), (void**)&g_dev)) && g_dev) {
+            g_dev->GetImmediateContext(&g_ctx);
+            DXGI_SWAP_CHAIN_DESC sd;
+            if (SUCCEEDED(sw->GetDesc(&sd)) && sd.OutputWindow) {
+                g_hwnd = sd.OutputWindow;
+                IMGUI_CHECKVERSION();
+                ImGui::CreateContext();
+                ImGuiIO& io = ImGui::GetIO();
+                io.IniFilename = nullptr;
+                io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+                ImGui_ImplWin32_Init(g_hwnd);
+                ImGui_ImplDX11_Init(g_dev, g_ctx);
+                create_rtv(sw);
+                g_orig_wndproc = (WNDPROC)SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, (LONG_PTR)WndProc);
+                g_imgui_ready = true;
+                log_line("imgui ready: hwnd=%p", (void*)g_hwnd);
+            }
+        }
+        if (!g_imgui_ready) return oPresent(sw, sync, flags);
+    }
+
+    DXGI_SWAP_CHAIN_DESC sd;
+    if (SUCCEEDED(sw->GetDesc(&sd))) {
+        if (!g_rtv || sd.BufferDesc.Width != g_rtv_w || sd.BufferDesc.Height != g_rtv_h) create_rtv(sw);
+    }
+
+    bool ins = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+    if (ins && !g_insert_prev) g_show_menu = !g_show_menu;
+    g_insert_prev = ins;
+    bool f11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+    if (f11 && !g_f11_prev) {
+        g_f11_prev = f11;
+        log_line("unload requested (F11)");
+        request_unload();
+        return oPresent(sw, sync, flags);
+    }
+    g_f11_prev = f11;
+
+    const int vks[10] = { VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10 };
+    for (int i = 0; i < 10; i++) {
+        bool d = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
+        if (d && !g_hotkey_prev[i]) {
+            switch (i) {
+                case 0: g_trainer.god_mode = !g_trainer.god_mode; log_line("hotkey F1: god_mode=%d", g_trainer.god_mode ? 1 : 0); break;
+                case 1: g_trainer.speed = fminf(10.0f, g_trainer.speed + 0.5f); log_line("hotkey F2: speed=%.2f", g_trainer.speed); break;
+                case 2: g_trainer.speed = fmaxf(1.0f, g_trainer.speed - 0.5f); log_line("hotkey F3: speed=%.2f", g_trainer.speed); break;
+                case 3: g_trainer.speed = 2.0f; log_line("hotkey F4: speed=2.00"); break;
+                case 4:
+                    g_trainer.ph_addr = 0; g_trainer.pm_inst = 0; g_trainer.mv_addr = 0;
+                    g_trainer.mv_has = false;
+                    g_trainer.di_addr = 0; g_trainer.di_has = false;
+                    g_trainer.dp_addr = 0; g_trainer.pickup_applied_collider = 0;
+                    log_line("hotkey F5: rescan");
+                    break;
+                case 5: g_trainer.interact = (g_trainer.interact > 1.0001f) ? 1.0f : 100.0f; log_line("hotkey F6: interact=%.0f", g_trainer.interact); break;
+                case 6: g_trainer.pickup = (g_trainer.pickup > 0.0f) ? 0.0f : 500.0f; log_line("hotkey F7: pickup=%.0f", g_trainer.pickup); break;
+                case 7: g_trainer.skip_chests = !g_trainer.skip_chests; log_line("hotkey F8: skip_chests=%d", g_trainer.skip_chests ? 1 : 0); break;
+                case 8: g_trainer.auto_freebies = !g_trainer.auto_freebies; log_line("hotkey F9: auto_freebies=%d", g_trainer.auto_freebies ? 1 : 0); break;
+                case 9: g_trainer.enemy_noclip = !g_trainer.enemy_noclip; log_line("hotkey F10: enemy_noclip=%d", g_trainer.enemy_noclip ? 1 : 0); break;
+            }
+        }
+        g_hotkey_prev[i] = d;
+    }
+
+    g_trainer.tick();
+
+    if (g_show_menu != g_menu_was_open) {
+        log_line("menu %s", g_show_menu ? "shown" : "hidden");
+        if (g_show_menu) {
+            for (int i = 0; i < 32; i++) {
+                int r = ShowCursor(TRUE);
+                g_cursor_restore_count++;
+                if (r >= 0) break;
+            }
+        } else {
+            for (int i = 0; i < g_cursor_restore_count; i++) ShowCursor(FALSE);
+            g_cursor_restore_count = 0;
+        }
+        g_menu_was_open = g_show_menu;
+    }
+    if (g_show_menu) ClipCursor(nullptr);
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::GetIO().MouseDrawCursor = false;
+    ImGui::NewFrame();
+    if (g_show_menu) draw_menu();
+    ImGui::Render();
+    if (g_rtv) {
+        g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    }
+    return oPresent(sw, sync, flags);
+}
+
+static void __fastcall hkDIUpdate(void* self, void* method) {
+    bool ext_unload = g_ext_unload_evt && WaitForSingleObject(g_ext_unload_evt, 0) == WAIT_OBJECT_0;
+    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !ext_unload && !g_render_done) {
+        init_il2cpp_api();
+        if (g_trainer.pause_on_menu) {
+            if (g_show_menu && !g_paused_by_menu) {
+                g_saved_timescale = read_time_scale();
+                write_time_scale(0.0f);
+                g_paused_by_menu = true;
+            } else if (!g_show_menu && g_paused_by_menu) {
+                write_time_scale(g_saved_timescale);
+                g_paused_by_menu = false;
+            }
+        } else if (g_paused_by_menu) {
+            write_time_scale(g_saved_timescale);
+            g_paused_by_menu = false;
+        }
+        g_trainer.main_thread_tick(self, GetTickCount64());
+    }
+    if (oDIUpdate) oDIUpdate(self, method);
+}
+
+// E pressed: pick the prioritized interactable (free -> affordable paid best quality -> traders)
+// before the game's TryInteract reads currentInteractable (+0x28) and calls virtual Interact.
+static void __fastcall hkTryInteract(void* self, void* method) {
+    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done)
+        g_trainer.select_best_interactable(self);
+    if (oTryInteract) oTryInteract(self, method);
+}
+
+// Enemy::Damage(self, DamageContainer*): raise DamageContainer.damage (+0x1c) by the smallest
+// integer number of +10% steps needed to make this hit lethal, then restore it after the original.
+//  - 1x hit already kills: leave damage completely untouched (no overkill cap / no early clamp).
+//  - otherwise (slider N > 0): smallest k >= 1 with (orig * (1 + 0.1*k)) * extra >= hp, capped at
+//    N unless AUTO (N = 10000, no step ceiling). extra = elite damage multiplier (flags bit0) *
+//    damage reduction factor (1 - [enemy+0xd8] unless container flags &5==5), mirroring
+//    Enemy::Damage's own post-entry multipliers.
+//  - steps == 0: normal hits are left unchanged.
+static void __fastcall hkEnemyDamage(void* self, void* container, void* method) {
+    float steps_f = g_trainer.damage_mult;
+    bool wrote = false;
+    float orig = 0.0f;
+    if (container && self && readable((uintptr_t)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD, 4)) {
+        orig = *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD);
+        if (orig > 0.0f && orig < 1e30f) {
+            g_trainer.dmg_hits++;
+            float extra = 1.0f;
+            if (rd<uint32_t>((uintptr_t)self + Off::ENEMY_FLAGS_FIELD) & 1u) {
+                typedef float (__fastcall* GetStatFn)(int, void*);
+                float st = ((GetStatFn)(g_ga + Off::PICKUP_GETSTAT_RVA))(0x17, nullptr);
+                if (st > 0.01f && st < 1000.0f) extra *= st;
+            }
+            float red = rd<float>((uintptr_t)self + Off::ENEMY_DMG_REDUCTION_FIELD);
+            uint32_t cflags = rd<uint32_t>((uintptr_t)container + Off::DAMAGE_CONTAINER_FLAGS_FIELD);
+            if (red > 0.0f && red < 0.999f && (cflags & 5u) != 5u) extra *= (1.0f - red);
+
+            float hp = rd<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
+            int steps = (int)lroundf(steps_f);
+            if (steps < 0) steps = 0;
+            if (steps > 10000) steps = 10000;
+            bool auto_steps = steps >= 10000; // max slider = auto: no step ceiling
+            float desired = orig;
+            if (hp > 0.0f && extra > 0.0f) {
+                float baseActual = orig * extra;
+                if (baseActual >= hp) {
+                    // 1x already kills: do not boost and do not add an artificial overkill cap.
+                    g_trainer.dmg_onehit++;
+                } else if (steps > 0) {
+                    // Smallest k with (orig * (1 + 0.1*k)) * extra >= hp.
+                    double ratio = (double)hp / ((double)orig * (double)extra);
+                    double kd = ceil((ratio - 1.0) * 10.0 - 1e-9);
+                    if (kd < 1.0) kd = 1.0;
+                    if (!auto_steps && kd > (double)steps) kd = (double)steps;
+                    double k = kd;
+                    float factor;
+                    if (k <= 1e11) {
+                        auto hitFor = [&](double s) -> float { return (orig * (float)(1.0 + 0.1 * s)) * extra; };
+                        int g = 0;
+                        while (hitFor(k) < hp && (auto_steps || k < (double)steps) && g++ < 64) k += 1.0;
+                        g = 0;
+                        while (k > 1.0 && hitFor(k - 1.0) >= hp && g++ < 64) k -= 1.0;
+                        if (!auto_steps && k > (double)steps) k = (double)steps;
+                        factor = (float)(1.0 + 0.1 * k);
+                    } else {
+                        // Huge final-swarm HP: float spacing is coarser than one 0.1 step; bump by ulps.
+                        factor = (float)(1.0 + 0.1 * k);
+                        if (!(factor < 3.0e38f)) factor = 3.0e38f;
+                        int g = 0;
+                        while ((orig * factor) * extra < hp && (auto_steps || k < (double)steps) && g++ < 64) {
+                            if (factor >= 3.3e38f) break;
+                            factor = nextafterf(factor, INFINITY);
+                        }
+                        k = ((double)factor - 1.0) * 10.0;
+                    }
+                    desired = orig * factor;
+                    g_trainer.dmg_last_step = k;
+                    if ((desired * extra) >= hp) g_trainer.dmg_boosted++;
+                }
+            }
+            if (desired < 0.0f) desired = 0.0f;
+            if (desired != orig) {
+                *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = desired;
+                wrote = true;
+            }
+        }
+    }
+    if (oEnemyDamage) oEnemyDamage(self, container, method);
+    if (wrote) *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
+}
+
+// Bunnyhop: while Space is held and the player is grounded, force PlayerMovement's jump-pressed
+// byte (+0x128) before MovementTick reads it; MovementTick then calls Jump() as soon as CanJump()
+// allows (i.e., the moment the player is grounded and off jump cooldown).
+static void __fastcall hkMovementTick(void* self, void* method) {
+    if (g_ga && g_guard_ok && self && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+        if (g_trainer.bunnyhop && (GetAsyncKeyState(VK_SPACE) & 0x8000) &&
+            rd<uint8_t>((uintptr_t)self + Off::PM_GROUNDED_FIELD) != 0) {
+            uint8_t one = 1;
+            write_mem((uintptr_t)self + Off::PM_JUMP_INPUT_FIELD, &one, 1);
+        }
+    }
+    if (oMovementTick) oMovementTick(self, method);
+}
+
+// Borgar ("burger") auto-collect: Borgar::Update runs every frame on live, active, enabled
+// instances only, so `self` is guaranteed valid here (unlike heap-scanned candidates). If the
+// burger is within the pickup radius, heal with the same formula as Borgar::OnCollisionEnter
+// (max(flatHeal, ratioHeal * combinedMaxHp)) and call DestroyBorgar (deactivate + pool release),
+// then skip the original Update since the object is gone. Otherwise run the original Update
+// (its timeout/despawn logic).
+static void __fastcall hkBorgarUpdate(void* self, void* method) {
+    if (self && g_ga && g_guard_ok && g_trainer.auto_freebies && g_trainer.borgar_cache_ok &&
+        g_trainer.borgar_ph && g_trainer.pickup > 0.0f &&
+        !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+        float radius = g_trainer.pickup;
+        if (radius < 3.0f) radius = 3.0f;
+        if (radius > 3000.0f) radius = 3000.0f;
+        float r2 = radius * radius;
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetPosFn)(void*, void*, void*);
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))(self, nullptr);
+        if (tr) {
+            float bpos[3] = { 0, 0, 0 };
+            ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(bpos, tr, nullptr);
+            float dx = bpos[0] - g_trainer.borgar_player_pos[0];
+            float dy = bpos[1] - g_trainer.borgar_player_pos[1];
+            float dz = bpos[2] - g_trainer.borgar_player_pos[2];
+            if (dx * dx + dy * dy + dz * dz <= r2) {
+                typedef void (__fastcall* HealFn)(void*, float, uint8_t, void*);
+                typedef void (__fastcall* DestroyBorgarFn)(void*, void*);
+                int flat = rd<int>((uintptr_t)self + Off::BORGAR_FLAT_HEAL_FIELD);
+                float ratio = rd<float>((uintptr_t)self + Off::BORGAR_RATIO_HEAL_FIELD);
+                if (flat < 0) flat = 0;
+                if (!(ratio >= 0.0f) || ratio > 1000.0f) ratio = 0.0f;
+                float heal_f = (float)flat;
+                float rh = (float)g_trainer.borgar_maxhp * ratio;
+                if (rh > heal_f) heal_f = rh;
+                int heal_i = (int)heal_f;
+                if (heal_i < 0) heal_i = 0;
+                float heal_amt = (float)heal_i;
+                ((HealFn)(g_ga + Off::PH_HEAL_RVA))((void*)g_trainer.borgar_ph, heal_amt, 1, nullptr);
+                ((DestroyBorgarFn)(g_ga + Off::BORGAR_DESTROY_RVA))(self, nullptr);
+                g_trainer.burgers_collected++;
+                if (g_trainer.burger_log_budget > 0) {
+                    g_trainer.burger_log_budget--;
+                    log_line("auto-collected burger: heal=%.0f (flat=%d ratio=%.3f maxhp=%d) [%d]",
+                             heal_amt, flat, ratio, g_trainer.borgar_maxhp, g_trainer.burgers_collected);
+                }
+                return;
+            }
+        }
+    }
+    if (oBorgarUpdate) oBorgarUpdate(self, method);
+}
+
+// OpenChest / ChargeShrine instance capture: Awake fires once per component instance, so
+// registering `this` avoids the expensive full-heap sweeps (1.2GB every 2.5s) that were
+// dropping FPS. The scanner keeps a slow 30s fallback sweep for objects created before a
+// mid-run overlay injection.
+static void __fastcall hkOpenChestAwake(void* self, void* method) {
+    if (oOpenChestAwake) oOpenChestAwake(self, method);
+    if (self && g_ga && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+        AcquireSRWLockExclusive(&g_oc_lock);
+        merge_cand(g_oc_cands, g_oc_cand_count, 64, g_oc_rr, (uintptr_t)self);
+        ReleaseSRWLockExclusive(&g_oc_lock);
+    }
+}
+
+static void __fastcall hkChargeShrineAwake(void* self, void* method) {
+    if (oChargeShrineAwake) oChargeShrineAwake(self, method);
+    if (self && g_ga && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+        AcquireSRWLockExclusive(&g_oc_lock);
+        merge_cand(g_cs_cands, g_cs_cand_count, 128, g_cs_rr, (uintptr_t)self);
+        ReleaseSRWLockExclusive(&g_oc_lock);
+    }
+}
+
+// ---- enemy difficulty slider (EStat.Difficulty = 38) ------------------------
+// 0 = default: pass straight through to the original game functions (no modification).
+// >0: override Difficulty stat % AND raise EnemyManager's concurrent enemy cap:
+// cap = 400 + 300 * pct/600 -> 600% = 700 enemies.
+static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
+    if (g_trainer.enemy_difficulty > 0.5f && stat == Off::ESTAT_DIFFICULTY_ID)
+        return g_trainer.enemy_difficulty * 0.01f;
+    if (g_trainer.luck > 0.5f && stat == Off::ESTAT_LUCK_ID)
+        return g_trainer.luck * 0.01f;
+    if (!oGetStatNew) return 0.0f;
+    return oGetStatNew(self, stat, a2);
+}
+
+static int __fastcall hkEnemyGetNumMaxEnemies(void* self, void* a2) {
+    int orig = oGetNumMaxEnemies ? oGetNumMaxEnemies(self, a2) : 400;
+    if (g_trainer.enemy_difficulty > 0.5f) {
+        float pct = g_trainer.enemy_difficulty;
+        if (pct > 600.0f) pct = 600.0f;
+        int cap = 400 + (int)(300.0f * pct / 600.0f + 0.5f);
+        if (cap < orig) cap = orig;
+        if (cap > 700) cap = 700;
+        return cap;
+    }
+    return orig;
+}
+
+// ---- free chests (0 gold) ---------------------------------------------------
+// GetChestPrice is shared with pot money / microwave / greed rewards, so it is only
+// zeroed while g_free_price_ctx is set (chest price UI + chest prompt), and the gold
+// deduction in InteractableChest::OnChestWindowClose (ChangeGold return address check)
+// is neutralised separately.
+static bool free_prices_on() {
+    return g_trainer.free_chests || g_trainer.free_interactions;
+}
+
+static int __fastcall hkGetChestPrice(void* mi) {
+    if (free_prices_on() && InterlockedCompareExchange(&g_free_price_ctx, 0, 0) != 0) return 0;
+    return oGetChestPrice ? oGetChestPrice(mi) : 0;
+}
+
+static int __fastcall hkChestGetPrice(void* self, void* method) {
+    if (free_prices_on()) {
+        InterlockedExchange(&g_free_price_ctx, 1);
+        int r = oChestGetPrice ? oChestGetPrice(self, method) : 0;
+        InterlockedExchange(&g_free_price_ctx, 0);
+        return 0;
+    }
+    return oChestGetPrice ? oChestGetPrice(self, method) : 0;
+}
+
+static bool __fastcall hkChestCanAfford(void* self, void* method) {
+    if (free_prices_on()) {
+        InterlockedExchange(&g_free_price_ctx, 1);
+        bool r = oChestCanAfford ? oChestCanAfford(self, method) : true;
+        InterlockedExchange(&g_free_price_ctx, 0);
+        return true;
+    }
+    return oChestCanAfford ? oChestCanAfford(self, method) : false;
+}
+
+static void* __fastcall hkChestGetInteractString(void* self, void* method) {
+    if (free_prices_on()) {
+        InterlockedExchange(&g_free_price_ctx, 1);
+        void* r = oChestGetInteractString ? oChestGetInteractString(self, method) : nullptr;
+        InterlockedExchange(&g_free_price_ctx, 0);
+        return r;
+    }
+    return oChestGetInteractString ? oChestGetInteractString(self, method) : nullptr;
+}
+
+static void __fastcall hkChangeGold(void* self, int delta, unsigned char a3) {
+    if (delta < 0 && g_ga) {
+        uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
+        if (ret == Off::TRADER_BUY_RET_RVA) {
+            // Trader / paid shop buys (UpgradeButton::SelectUpgrade): keep charging gold.
+        } else if (ret == Off::CHEST_GOLD_DEDUCT_RET_RVA) {
+            if (g_trainer.free_chests || g_trainer.free_interactions) delta = 0;
+        } else if (g_trainer.free_interactions) {
+            // All other gold costs: boss summon/altars, microwave cooking, shrines, level-up
+            // banish/refresh/skip, chest windows, etc.
+            delta = 0;
+        }
+    }
+    if (oChangeGold) oChangeGold(self, delta, a3);
+}
+
+// Free interactions for microwaves: let the gold affordability check see price 0 and report
+// price 0 in prompts/menus (cooking cost deduction is neutralised in hkChangeGold).
+static bool __fastcall hkMicrowaveInteract(void* self, void* method) {
+    if (g_trainer.free_interactions) {
+        InterlockedExchange(&g_free_price_ctx, 1);
+        bool r = oMicrowaveInteract ? oMicrowaveInteract(self, method) : false;
+        InterlockedExchange(&g_free_price_ctx, 0);
+        return r;
+    }
+    return oMicrowaveInteract ? oMicrowaveInteract(self, method) : false;
+}
+
+static float __fastcall hkMicrowaveGetPrice(void* a0, void* a1) {
+    if (g_trainer.free_interactions) {
+        InterlockedExchange(&g_free_price_ctx, 1);
+        float r = oMicrowaveGetPrice ? oMicrowaveGetPrice(a0, a1) : 0.0f;
+        InterlockedExchange(&g_free_price_ctx, 0);
+        (void)r;
+        return 0.0f;
+    }
+    return oMicrowaveGetPrice ? oMicrowaveGetPrice(a0, a1) : 0.0f;
+}
+
+static void* __fastcall hkMicrowaveGetInteractString(void* self, void* method) {
+    if (g_trainer.free_interactions) {
+        InterlockedExchange(&g_free_price_ctx, 1);
+        void* r = oMicrowaveGetInteractString ? oMicrowaveGetInteractString(self, method) : nullptr;
+        InterlockedExchange(&g_free_price_ctx, 0);
+        return r;
+    }
+    return oMicrowaveGetInteractString ? oMicrowaveGetInteractString(self, method) : nullptr;
+}
+
+static DWORD WINAPI unload_watcher(LPVOID) {
+    if (g_render_done_evt) WaitForSingleObject(g_render_done_evt, INFINITE);
+    else return 0;
+    if (g_present_target) MH_DisableHook(g_present_target);
+    if (g_resize_target) MH_DisableHook(g_resize_target);
+    if (g_diupdate_target) MH_DisableHook(g_diupdate_target);
+    if (g_tryinteract_target) MH_DisableHook(g_tryinteract_target);
+    if (g_enemydamage_target) MH_DisableHook(g_enemydamage_target);
+    if (g_movementtick_target) MH_DisableHook(g_movementtick_target);
+    if (g_borgarupdate_target) MH_DisableHook(g_borgarupdate_target);
+    if (g_ocawake_target) MH_DisableHook(g_ocawake_target);
+    if (g_csawake_target) MH_DisableHook(g_csawake_target);
+    if (g_getstat_target) MH_DisableHook(g_getstat_target);
+    if (g_maxenemies_target) MH_DisableHook(g_maxenemies_target);
+    if (g_chestprice_target) MH_DisableHook(g_chestprice_target);
+    if (g_chestgetprice_target) MH_DisableHook(g_chestgetprice_target);
+    if (g_chestcanafford_target) MH_DisableHook(g_chestcanafford_target);
+    if (g_chestinteractstr_target) MH_DisableHook(g_chestinteractstr_target);
+    if (g_changegold_target) MH_DisableHook(g_changegold_target);
+    if (g_microwaveinteract_target) MH_DisableHook(g_microwaveinteract_target);
+    if (g_microwavegetprice_target) MH_DisableHook(g_microwavegetprice_target);
+    if (g_microwaveinteractstr_target) MH_DisableHook(g_microwaveinteractstr_target);
+    if (g_veh_handle) { RemoveVectoredExceptionHandler(g_veh_handle); g_veh_handle = nullptr; }
+    if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
+    if (g_scan_thread) {
+        WaitForSingleObject(g_scan_thread, 7000);
+        CloseHandle(g_scan_thread);
+        g_scan_thread = nullptr;
+    }
+    if (g_scan_stop_evt) { CloseHandle(g_scan_stop_evt); g_scan_stop_evt = nullptr; }
+    MH_Uninitialize();
+    Sleep(250);
+    log_line("overlay unloaded (F11/external)");
+    FreeLibraryAndExitThread(g_hmod, 0);
+    return 0;
+}
+
+static DWORD WINAPI init_thread(LPVOID) {
+    g_veh_handle = AddVectoredExceptionHandler(1, veh_crash_logger);
+    g_ext_unload_evt = CreateEventW(nullptr, TRUE, FALSE, UNLOAD_EVENT_NAME);
+    if (g_ext_unload_evt) ResetEvent(g_ext_unload_evt);
+
+    g_ga = (uintptr_t)GetModuleHandleW(L"GameAssembly.dll");
+    log_line("init: GameAssembly base=0x%llx", (unsigned long long)g_ga);
+    if (!g_ga) return 0;
+
+    // 1) Safety guard FIRST (fail-closed: cheats stay disabled unless guard succeeds).
+    install_guard();
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"MbOverlayDummyFull";
+    RegisterClassExW(&wc);
+    HWND w = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 16, 16, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!w) { log_line("init: dummy window failed"); return 0; }
+    DXGI_SWAP_CHAIN_DESC sd{};
+    sd.BufferCount = 1;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = w;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    ID3D11Device* ddev = nullptr;
+    ID3D11DeviceContext* dctx = nullptr;
+    IDXGISwapChain* dswap = nullptr;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+                                               D3D11_SDK_VERSION, &sd, &dswap, &ddev, nullptr, &dctx);
+    if (FAILED(hr) || !dswap) {
+        log_line("init: D3D11CreateDeviceAndSwapChain failed hr=0x%08lx", (unsigned long)hr);
+        DestroyWindow(w);
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        return 0;
+    }
+    void** vt = *(void***)dswap;
+    g_present_target = vt[8];
+    g_resize_target = vt[13];
+    dswap->Release();
+    if (dctx) dctx->Release();
+    if (ddev) ddev->Release();
+    DestroyWindow(w);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+
+    if (MH_Initialize() != MH_OK) { log_line("init: MH_Initialize failed"); return 0; }
+    MH_STATUS s1 = MH_CreateHook(g_present_target, (LPVOID)&hkPresent, (LPVOID*)&oPresent);
+    MH_STATUS s2 = MH_CreateHook(g_resize_target, (LPVOID)&hkResizeBuffers, (LPVOID*)&oResizeBuffers);
+    g_diupdate_target = (LPVOID)(g_ga + Off::DI_UPDATE_RVA);
+    MH_STATUS s3 = MH_CreateHook(g_diupdate_target, (LPVOID)&hkDIUpdate, (LPVOID*)&oDIUpdate);
+    g_tryinteract_target = (LPVOID)(g_ga + Off::DI_TRYINTERACT_RVA);
+    MH_STATUS s5 = MH_CreateHook(g_tryinteract_target, (LPVOID)&hkTryInteract, (LPVOID*)&oTryInteract);
+    g_enemydamage_target = (LPVOID)(g_ga + Off::ENEMY_DAMAGE_RVA);
+    MH_STATUS s6 = MH_CreateHook(g_enemydamage_target, (LPVOID)&hkEnemyDamage, (LPVOID*)&oEnemyDamage);
+    g_movementtick_target = (LPVOID)(g_ga + Off::PM_MOVEMENT_TICK_RVA);
+    MH_STATUS s7 = MH_CreateHook(g_movementtick_target, (LPVOID)&hkMovementTick, (LPVOID*)&oMovementTick);
+    g_borgarupdate_target = (LPVOID)(g_ga + Off::BORGAR_UPDATE_RVA);
+    MH_STATUS s8 = MH_CreateHook(g_borgarupdate_target, (LPVOID)&hkBorgarUpdate, (LPVOID*)&oBorgarUpdate);
+    g_ocawake_target = (LPVOID)(g_ga + Off::OPENCHEST_AWAKE_RVA);
+    MH_STATUS s9 = MH_CreateHook(g_ocawake_target, (LPVOID)&hkOpenChestAwake, (LPVOID*)&oOpenChestAwake);
+    g_csawake_target = (LPVOID)(g_ga + Off::CHARGESHRINE_AWAKE_RVA);
+    MH_STATUS s10 = MH_CreateHook(g_csawake_target, (LPVOID)&hkChargeShrineAwake, (LPVOID*)&oChargeShrineAwake);
+    g_getstat_target = (LPVOID)(g_ga + Off::STATS_NEW_GETSTAT_RVA);
+    MH_STATUS s11 = MH_CreateHook(g_getstat_target, (LPVOID)&hkStatsNewGetStat, (LPVOID*)&oGetStatNew);
+    g_maxenemies_target = (LPVOID)(g_ga + Off::ENEMY_MGR_GETMAXENEMIES_RVA);
+    MH_STATUS s12 = MH_CreateHook(g_maxenemies_target, (LPVOID)&hkEnemyGetNumMaxEnemies, (LPVOID*)&oGetNumMaxEnemies);
+    g_chestprice_target = (LPVOID)(g_ga + Off::MONEY_GETCHESTPRICE_RVA);
+    MH_STATUS s13 = MH_CreateHook(g_chestprice_target, (LPVOID)&hkGetChestPrice, (LPVOID*)&oGetChestPrice);
+    g_chestgetprice_target = (LPVOID)(g_ga + Off::CHEST_GETPRICE_RVA);
+    MH_STATUS s14 = MH_CreateHook(g_chestgetprice_target, (LPVOID)&hkChestGetPrice, (LPVOID*)&oChestGetPrice);
+    g_chestcanafford_target = (LPVOID)(g_ga + Off::CHEST_CANAFFORD_RVA);
+    MH_STATUS s15 = MH_CreateHook(g_chestcanafford_target, (LPVOID)&hkChestCanAfford, (LPVOID*)&oChestCanAfford);
+    g_chestinteractstr_target = (LPVOID)(g_ga + Off::CHEST_GETINTERACTSTRING_RVA);
+    MH_STATUS s16 = MH_CreateHook(g_chestinteractstr_target, (LPVOID)&hkChestGetInteractString, (LPVOID*)&oChestGetInteractString);
+    g_changegold_target = (LPVOID)(g_ga + Off::INV_CHANGEGOLD_RVA);
+    MH_STATUS s17 = MH_CreateHook(g_changegold_target, (LPVOID)&hkChangeGold, (LPVOID*)&oChangeGold);
+    g_microwaveinteract_target = (LPVOID)(g_ga + Off::MICROWAVE_INTERACT_RVA);
+    MH_STATUS s18 = MH_CreateHook(g_microwaveinteract_target, (LPVOID)&hkMicrowaveInteract, (LPVOID*)&oMicrowaveInteract);
+    g_microwavegetprice_target = (LPVOID)(g_ga + Off::MICROWAVE_GETPRICE_RVA);
+    MH_STATUS s19 = MH_CreateHook(g_microwavegetprice_target, (LPVOID)&hkMicrowaveGetPrice, (LPVOID*)&oMicrowaveGetPrice);
+    g_microwaveinteractstr_target = (LPVOID)(g_ga + Off::MICROWAVE_GETINTERACTSTRING_RVA);
+    MH_STATUS s20 = MH_CreateHook(g_microwaveinteractstr_target, (LPVOID)&hkMicrowaveGetInteractString, (LPVOID*)&oMicrowaveGetInteractString);
+    MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d enable=%d guard=%d",
+             (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
+             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s4, g_guard_ok ? 1 : 0);
+    if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
+        s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
+        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s4 != MH_OK) {
+        log_line("init: hook install failed; cleaning up");
+        MH_DisableHook(MH_ALL_HOOKS);
+        MH_Uninitialize();
+        return 0;
+    }
+
+    g_render_done_evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE uw = CreateThread(nullptr, 0, unload_watcher, nullptr, 0, nullptr);
+    if (uw) CloseHandle(uw);
+
+    g_scan_stop_evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (g_scan_stop_evt) {
+        g_scan_thread = CreateThread(nullptr, 0, scanner_thread, nullptr, 0, nullptr);
+    }
+    return 0;
+}
+
+BOOL APIENTRY DllMain(HMODULE hmod, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_hmod = hmod;
+        DisableThreadLibraryCalls(hmod);
+        HANDLE th = CreateThread(nullptr, 0, init_thread, nullptr, 0, nullptr);
+        if (th) CloseHandle(th);
+    }
+    return TRUE;
+}

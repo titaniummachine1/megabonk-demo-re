@@ -5,3 +5,6 @@ native/*.dll
 native/*.o
 native/*.log
 native/overlay_settings.txt
+native/obj_full/
+native/overlay_full_settings.txt
+native/overlay_full_log.txt
