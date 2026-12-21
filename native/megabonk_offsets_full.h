@@ -32,7 +32,8 @@ constexpr uintptr_t PMV_SLIDE_FORCE   = 0x1C;
 // PlayerHealth
 constexpr uintptr_t PH_HP     = 0x10;
 constexpr uintptr_t PH_MAX_HP = 0x14;
-constexpr uintptr_t DAMAGE_RVA = 0x428220;   // PlayerHealth::Damage (prologue 40 53 56 57 48 83 EC 50)
+constexpr uintptr_t DAMAGE_RVA = 0x428220;
+constexpr uintptr_t PH_KILLPLAYER_RVA = 0x428DB0; // PlayerHealth::KillPlayer (sets hp=0 then PlayerDied)   // PlayerHealth::Damage (prologue 40 53 56 57 48 83 EC 50)
 
 // DetectInteractables
 constexpr uintptr_t DI_CACHED_PTR           = 0x10;

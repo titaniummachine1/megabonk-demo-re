@@ -578,6 +578,8 @@ static volatile LONG g_shrine_charge_on = 1;
 // Freebie-scan collider negative cache (direct-mapped; col pointer -> last checked ms).
 static uintptr_t g_fb_cache_col[16384] = {};
 static uint64_t  g_fb_cache_ts[16384] = {};
+static uintptr_t g_chest_cache_col[16384] = {};
+static uint64_t  g_chest_cache_ts[16384] = {};
 static int g_oc_rr = 0, g_cs_rr = 0;
 
 // Add a candidate pointer to a fixed list under g_oc_lock: dedupe, append until full, then
@@ -673,6 +675,7 @@ static void scan_heap_two(uint64_t n1, F1 v1, std::vector<uintptr_t>& o1, size_t
                 if (done1 && done2) break;
                 if (n < CHUNK) break;
                 off += n - 8;
+                Sleep(0); // yield CPU to the game between heap chunks (lowest-priority scanner)
             }
         }
         uintptr_t next = base + size;
@@ -682,9 +685,9 @@ static void scan_heap_two(uint64_t n1, F1 v1, std::vector<uintptr_t>& o1, size_t
 }
 
 static DWORD WINAPI scanner_thread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     bool prev_in_run = false;
-    bool did_oc_sweep = false;
-    uint64_t last_oc_scan = 0;
+    bool run_swept = false;
     while (g_scan_stop_evt && WaitForSingleObject(g_scan_stop_evt, 1000) == WAIT_TIMEOUT) {
         if (!g_ga) continue;
         uintptr_t pst = resolve_class(Off::SLOT_POTATO, "Potato");
@@ -693,7 +696,7 @@ static DWORD WINAPI scanner_thread(LPVOID) {
         if (in_run && !prev_in_run) {
             InterlockedExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr);
             InterlockedExchangePointer((PVOID volatile*)&g_dp_addr_shared, nullptr);
-            last_oc_scan = 0; // run the fallback sweep once for objects whose Awake ran pre-inject
+            run_swept = false; // one fallback sweep per run for instances created before inject/pool
             LONG gen = InterlockedIncrement(&g_run_generation);
             log_line("scanner: run started (generation %ld)", gen);
         } else if (!in_run && prev_in_run) {
@@ -757,12 +760,12 @@ static DWORD WINAPI scanner_thread(LPVOID) {
             AcquireSRWLockShared(&g_oc_lock);
             oc_n = g_oc_cand_count; cs_n = g_cs_cand_count;
             ReleaseSRWLockShared(&g_oc_lock);
-            // Awake hooks register new instances; the expensive heap sweep only runs once per
-            // process, or again if a category is still empty (e.g. mid-run hot-swap).
-            bool need_sweep = !did_oc_sweep || (want_oc && oc_n == 0) || (want_cs && cs_n == 0);
-            if (need_sweep && now - last_oc_scan >= 15000) {
-                last_oc_scan = now;
-                did_oc_sweep = true;
+            // Awake hooks register new instances. Run the expensive fallback heap sweep at most
+            // ONCE per run: repeating it every 15s while a category is empty caused 2+ second
+            // full-heap stalls during gameplay (OpenChest candidates can legitimately stay 0
+            // until the first monster-drop chest exists).
+            if (!run_swept) {
+                run_swept = true;
                 if (want_oc && !g_oc_klass_shared)
                     g_oc_klass_shared = il2cpp_class(Off::OPENCHEST_CLASS_NS, Off::OPENCHEST_CLASS_NAME);
                 if (want_cs && !g_cs_klass_shared)
@@ -825,6 +828,7 @@ enum GiveKind { GIVE_ITEM = 1, GIVE_WEAPON = 2, GIVE_TOME = 3 };
 struct GiveReq { int kind; void* obj; int id; };
 static GiveReq g_give_queue[64];
 static SRWLOCK g_spawn_lock = SRWLOCK_INIT; // protects g_trainer.give_* / summon_enemies (main builds, render draws)
+static volatile LONG g_die_requested = 0; // main-menu Die button (render thread) -> main thread KillPlayer
 static volatile LONG g_give_head = 0;
 static volatile LONG g_give_tail = 0;
 static void queue_give_request(int kind, void* obj, int id) {
@@ -1721,11 +1725,15 @@ struct Trainer {
         for (int i = 0; i < len && done < 16; i++) {
             uintptr_t col = cols[i];
             if (!col) continue;
-            // Negative cache: a collider already checked in the last 8s is almost never a
+            // Negative cache: a collider already checked recently is almost never a
             // newly-spawned freebie; skipping GetGameObject/GetComponent keeps the scan cheap
-            // when OverlapSphere returns hundreds of colliders (radius 2500).
+            // when OverlapSphere returns hundreds of colliders (radius 2500). TTL is staggered
+            // per pointer (8..24s) and misses are capped per scan so all 600+ entries never
+            // expire and revalidate in one frame.
             uint32_t h = (uint32_t)(((col >> 4) * 2654435761u) >> 18) & 16383u;
-            if (g_fb_cache_col[h] == col && now - g_fb_cache_ts[h] < 8000) { cache_hits++; continue; }
+            uint32_t jitter = (uint32_t)(((col >> 4) * 2246822519u) >> 18) & 0x3FFFu;
+            if (g_fb_cache_col[h] == col && now - g_fb_cache_ts[h] < 8000u + jitter) { cache_hits++; continue; }
+            if (cache_miss >= 96) break;
             cache_miss++;
             if (!readable(col + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) continue;
             uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
@@ -2367,13 +2375,18 @@ struct Trainer {
         const char* best_label = "";
         for (int i = 0; i < len; i++) {
             uintptr_t col = cols[i];
-            if (!col || !readable(col + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) continue;
+            if (!col) continue;
+            uint32_t ch = (uint32_t)(((col >> 4) * 2654435761u) >> 18) & 16383u;
+            uint32_t cj = (uint32_t)(((col >> 4) * 2246822519u) >> 18) & 0x1FFFu;
+            uint64_t cnow = GetTickCount64();
+            if (g_chest_cache_col[ch] == col && cnow - g_chest_cache_ts[ch] < 5000u + cj) continue;
+            if (!readable(col + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(col + Off::OBJ_CACHED_PTR)) continue;
             uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
             if (!go || !readable(go + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(go + Off::OBJ_CACHED_PTR)) continue;
             uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
-            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) { g_chest_cache_col[ch] = col; g_chest_cache_ts[ch] = cnow; continue; }
             uintptr_t k = rd<uintptr_t>(comp);
-            if (k != chest_klass) continue;
+            if (k != chest_klass) { g_chest_cache_col[ch] = col; g_chest_cache_ts[ch] = cnow; continue; }
             if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
             int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
             int tier = 1, q = 1;
@@ -2674,8 +2687,34 @@ struct Trainer {
                 last_auto_chest = GetTickCount64(); // 3s pacing/grace before first chest
                 memset(g_fb_cache_col, 0, sizeof(g_fb_cache_col));
                 memset(g_fb_cache_ts, 0, sizeof(g_fb_cache_ts));
+                memset(g_chest_cache_col, 0, sizeof(g_chest_cache_col));
+                memset(g_chest_cache_ts, 0, sizeof(g_chest_cache_ts));
             }
         }
+    }
+
+    bool process_die_request() {
+        if (!InterlockedCompareExchange(&g_die_requested, 0, 0)) return false;
+        InterlockedExchange(&g_die_requested, 0);
+        if (!g_ga) return false;
+        if (!potato_static || rd<uint32_t>(potato_static + Off::POTATO_IS_RUNNING) == 0) {
+            log_line("die request ignored: not in a run");
+            return false;
+        }
+        uintptr_t shared = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr, nullptr);
+        if (shared && (!ph_addr || shared != ph_addr || !valid_health(ph_addr))) ph_addr = shared;
+        if (!ph_addr || !valid_health(ph_addr)) {
+            log_line("die request: PlayerHealth not ready (ph=0x%llx)", (unsigned long long)ph_addr);
+            return false;
+        }
+        int hp = rd<int>(ph_addr + Off::PH_HP);
+        int mx = rd<int>(ph_addr + Off::PH_MAX_HP);
+        god_mode = false;       // must not revive/refill hp on next tick
+        unpatch_damage();       // restore real PlayerHealth::Damage (also irrelevant to KillPlayer)
+        log_line("die request: PlayerHealth::KillPlayer hp=%d/%d (end run)", hp, mx);
+        typedef void (__fastcall* KillPlayerFn)(void*, void*);
+        ((KillPlayerFn)(g_ga + Off::PH_KILLPLAYER_RVA))((void*)ph_addr, nullptr);
+        return true;
     }
 
     void main_thread_tick(void* di_self, uint64_t now) {
@@ -2699,6 +2738,7 @@ struct Trainer {
             if (di_addr != (uintptr_t)di_self) { di_addr = (uintptr_t)di_self; di_has = false; }
         }
         apply_health();
+        if (process_die_request()) return;
         apply_speed();
         apply_interact();
         apply_enemy_noclip();
@@ -3259,6 +3299,16 @@ static void draw_menu() {
     ImGui::SeparatorText("Player / Combat");
     ImGui::Checkbox("God mode", &g_trainer.god_mode);
     hover_tip("Keeps your HP at max every tick and patches PlayerHealth::Damage to return immediately (you cannot take damage).");
+    {
+        bool in_run_now = InterlockedCompareExchange(&g_in_run_flag, 0, 0) != 0;
+        if (!in_run_now) ImGui::BeginDisabled();
+        if (ImGui::Button("Die / end run now", ImVec2(-1.0f, 0.0f))) {
+            g_trainer.pause_on_menu = false;
+            InterlockedExchange(&g_die_requested, 1);
+        }
+        hover_tip("Kills the player through PlayerHealth::KillPlayer (hp=0 -> normal PlayerDied/end-run flow) so you can stop an endless run and return to the menu. Turns God mode off first. Disabled outside a run.");
+        if (!in_run_now) ImGui::EndDisabled();
+    }
     ImGui::Checkbox("Enemy no-clip", &g_trainer.enemy_noclip);
     hover_tip("Disables Player <-> Enemy physics collision: enemies cannot push, pin or body-block you. Restores on toggle-off/unload.");
     {
