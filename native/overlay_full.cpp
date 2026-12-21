@@ -3009,6 +3009,16 @@ static Trainer::SpawnEntry* give_find(std::vector<Trainer::SpawnEntry>& v, int i
     return nullptr;
 }
 
+static void hover_tip(const char* text) {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetIO().DisplaySize.x * 0.35f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
 static void draw_spawn_menu() {
     ImGui::SetNextWindowPos(ImVec2(600, 50), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(600, 760), ImGuiCond_FirstUseEver);
@@ -3017,7 +3027,7 @@ static void draw_spawn_menu() {
         return;
     }
     AcquireSRWLockShared(&g_spawn_lock);
-    ImGui::TextDisabled("Right-click any entry to add/remove it in the Favorites tab (Give and Summon kept separately).");
+    ImGui::TextWrapped("Right-click rows to favorite/unfavorite (Give and Summon kept separate).");
     if (ImGui::BeginTabBar("##spawn_tabs")) {
         if (ImGui::BeginTabItem("Give")) {
             static const char* kKinds[3] = { "Items", "Weapons", "Tomes" };
@@ -3026,6 +3036,7 @@ static void draw_spawn_menu() {
                 if (ImGui::RadioButton(kKinds[k], g_trainer.give_kind == k)) g_trainer.give_kind = k;
             }
             ImGui::InputTextWithHint("##give_search", "Fuzzy search (name or id)...", g_trainer.give_search, sizeof(g_trainer.give_search));
+            hover_tip("Case-insensitive fuzzy filter by entry name or numeric id. Empty = show all.");
             std::vector<Trainer::SpawnEntry>* list = g_trainer.give_kind == 0 ? &g_trainer.give_items :
                 (g_trainer.give_kind == 1 ? &g_trainer.give_weapons : &g_trainer.give_tomes);
             struct Hit { int score; int idx; };
@@ -3046,6 +3057,12 @@ static void draw_spawn_menu() {
             });
             ImGui::TextDisabled("%d / %d entries", (int)hits.size(), (int)list->size());
             ImGui::BeginChild("##give_list", ImVec2(0, 580), true);
+            if (hits.empty()) {
+                if (list->empty())
+                    ImGui::TextWrapped("Registry not loaded yet - start a run; Give lists load from DataManager on the game main thread during a run.");
+                else
+                    ImGui::TextDisabled("No entries match the search.");
+            }
             for (size_t hi = 0; hi < hits.size() && hi < 400; hi++) {
                 const auto& e = (*list)[hits[hi].idx];
                 ImGui::PushID(hits[hi].idx);
@@ -3066,27 +3083,38 @@ static void draw_spawn_menu() {
             if (g_trainer.spawn_toast[0] && GetTickCount64() < g_trainer.spawn_toast_until)
                 ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "%s", g_trainer.spawn_toast);
             else
-                ImGui::TextDisabled("Give actions run on the game main thread. (Upgrade/level editing: next update)");
+                ImGui::TextDisabled("Give runs on the game main thread (in-run only).");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Summon")) {
             ImGui::InputTextWithHint("##summon_search", "Fuzzy search (powerups / entities)...", g_trainer.summon_search, sizeof(g_trainer.summon_search));
+            hover_tip("Case-insensitive fuzzy filter for powerup buttons and the enemy list.");
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerups (spawn at your feet; in-run only)  [right-click = favorite]");
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerups (spawn at feet; in-run)");
+            bool has_q = g_trainer.summon_search[0] != 0;
+            int shown_pw = 0;
             for (int i = 0; i < (int)(sizeof(kPwDefs) / sizeof(kPwDefs[0])); i++) {
-                if (i % 3) ImGui::SameLine();
+                if (has_q && fuzzy_score(g_trainer.summon_search, kPwDefs[i].name) <= 0) continue;
+                if (shown_pw % 3) ImGui::SameLine();
                 fav_powerup_button(kPwDefs[i]);
+                shown_pw++;
             }
-            if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
-                queue_powerup_request(Off::EPICKUP_NUKE);
-                queue_powerup_request(Off::EPICKUP_RAGE);
-                queue_powerup_request(Off::EPICKUP_HASTE);
+            if (shown_pw == 0) ImGui::TextDisabled("No powerup matches the search.");
+            if (!has_q || fuzzy_score(g_trainer.summon_search, "Combo Nuke Rage Haste") > 0) {
+                if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
+                    queue_powerup_request(Off::EPICKUP_NUKE);
+                    queue_powerup_request(Off::EPICKUP_RAGE);
+                    queue_powerup_request(Off::EPICKUP_HASTE);
+                }
+                hover_tip("Queues three powerups at your feet at once: Atomic Bomb (Nuke), Lightning/Rage and Haste.");
             }
-            ImGui::TextDisabled("  spawned: %d", g_trainer.powerups_spawned);
+            ImGui::TextDisabled("spawned: %d", g_trainer.powerups_spawned);
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Entities (right-click an entry to favorite)");
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Entities (right-click = favorite)");
             if (g_trainer.summon_enemies.empty()) {
-                ImGui::TextDisabled("  Enemy registry not loaded yet (open in a run). Enemy/chest summoning: next update (needs pool spawn pipeline).");
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled("Enemy registry loads during a run. Enemy/chest summoning is not wired yet (needs the spawn/pool pipeline).");
+                ImGui::PopTextWrapPos();
             } else {
                 ImGui::BeginChild("##enemy_list", ImVec2(0, 460), true);
                 int shown = 0;
@@ -3111,39 +3139,47 @@ static void draw_spawn_menu() {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Stats")) {
-            ImGui::TextDisabled("Local stat modifiers: 0 = natural (the game's own value is used).");
-            ImGui::TextDisabled("Spoofed leaderboard uploads always keep the natural stats (never these sliders).");
-            ImGui::TextDisabled("These override EStat values inside the game's formulas. NOTE: 'Damage multiplier'");
-            ImGui::TextDisabled("here is the DamageMultiplier STAT (0x0C); the main menu 'Damage boost (+10%% steps)' is");
-            ImGui::TextDisabled("a separate per-hit lethal-adjust on DamageContainer damage. They stack if both are set.");
+            ImGui::TextWrapped("0 = natural. These override EStat values in local gameplay formulas; spoofed uploads always keep natural stats.");
+            hover_tip("Each slider is an absolute override of that EStat's value (not an additive bonus) shown to gameplay consumers. 0 disables the override so the game's own item-derived stat is used. Leaderboard upload snapshots are rebuilt from the natural stats regardless of these sliders.");
             ImGui::Separator();
             const char* pf = g_trainer.stat_dmg_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("DamageMultiplier stat %  (0x0C)  [different from main-menu Damage boost]", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, pf);
+            ImGui::SliderFloat("DamageMultiplier %  (0x0C)", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, pf);
+            hover_tip("Overrides EStat.DamageMultiplier (0x0C) inside damage formulas (100% = x1.0). This is the STAT, not the main-menu 'Damage boost (+10% steps)' per-hit lethal adjust; both stack if set. 0 = natural.");
             pf = g_trainer.stat_aspd_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("Attack speed %  (0x0F)", &g_trainer.stat_aspd_pct, 0.0f, 1000.0f, pf);
+            hover_tip("Overrides EStat.AttackSpeed (0x0F): weapon fire cooldown / burst interval formulas (100% = x1.0). 0 = natural.");
             pf = g_trainer.stat_crit_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("Crit chance %  (0x12)", &g_trainer.stat_crit_pct, 0.0f, 100.0f, pf);
+            hover_tip("Overrides EStat.CritChance (0x12). 100% = every hit crits; 0 = natural.");
             pf = g_trainer.stat_critdmg_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("Crit damage %  (0x13)", &g_trainer.stat_critdmg_pct, 0.0f, 5000.0f, pf);
+            hover_tip("Overrides EStat.CritDamage (0x13) multiplier applied on critical hits (100% = x1.0). 0 = natural.");
             pf = g_trainer.stat_movespd_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("Move speed %  (0x19)", &g_trainer.stat_movespd_pct, 0.0f, 500.0f, pf);
+            hover_tip("Overrides EStat.MoveSpeedMultiplier (0x19) used by PlayerMovementValues (separate from the main-menu Move speed multiplier). 0 = natural.");
             pf = g_trainer.stat_lifesteal_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("Lifesteal %  (0x11)", &g_trainer.stat_lifesteal_pct, 0.0f, 1000.0f, pf);
+            hover_tip("Overrides EStat.Lifesteal (0x11): fraction of damage dealt healed back to you. 0 = natural.");
             pf = g_trainer.stat_xp_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("XP gain %  (0x20)", &g_trainer.stat_xp_pct, 0.0f, 2000.0f, pf);
+            hover_tip("Overrides EStat.XpIncreaseMultiplier (0x20): XP gained from pickups/kills (100% = x1.0). 0 = natural.");
             pf = g_trainer.stat_gold_pct < 0.5f ? "natural" : "%.0f%%";
             ImGui::SliderFloat("Gold gain %  (0x1F)", &g_trainer.stat_gold_pct, 0.0f, 2000.0f, pf);
+            hover_tip("Overrides EStat.GoldIncreaseMultiplier (0x1F): gold gained from kills/pickups. 0 = natural.");
             pf = g_trainer.stat_proj < 0.5f ? "natural" : "%.0f";
             ImGui::SliderFloat("Projectiles  (0x10)", &g_trainer.stat_proj, 0.0f, 30.0f, pf);
+            hover_tip("Overrides EStat.Projectiles (0x10) count; rounded to an integer (game's own stat rounding). 0 = natural.");
             if (ImGui::Button("Reset all stat sliders")) {
                 g_trainer.stat_dmg_pct = g_trainer.stat_aspd_pct = g_trainer.stat_crit_pct = 0.0f;
                 g_trainer.stat_critdmg_pct = g_trainer.stat_movespd_pct = g_trainer.stat_lifesteal_pct = 0.0f;
                 g_trainer.stat_xp_pct = g_trainer.stat_gold_pct = g_trainer.stat_proj = 0.0f;
             }
+            hover_tip("Resets all nine stat override sliders to 0 (natural game stats).");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Favorites")) {
             ImGui::InputTextWithHint("##fav_search", "Fuzzy search favorites...", g_trainer.fav_search, sizeof(g_trainer.fav_search));
+            hover_tip("Case-insensitive fuzzy filter favorites by entry name or kind (Item/Weapon/Tome/Powerup/Enemy).");
             static const char* kKindNames[5] = { "Item", "Weapon", "Tome", "Powerup", "Enemy" };
             ImGui::Separator();
             ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Favorite Gives");
@@ -3213,89 +3249,120 @@ static void draw_spawn_menu() {
 }
 
 static void draw_menu() {
-    ImGui::SetNextWindowPos(ImVec2(40, 60), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_FirstUseEver);
-    ImGui::Begin("Megabonk Trainer v1.0.69  [INSERT = hide, F11 = unload]", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(40, 30), ImGuiCond_FirstUseEver);
+    // Fixed, screen-clamped window height with scrolling: content can never run off the bottom
+    // of the display (AlwaysAutoResize used to push the guard/settings/status section off-screen).
+    ImGui::SetNextWindowSize(ImVec2(520.0f, fminf(804.0f, fmaxf(300.0f, disp.y - 40.0f))), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Megabonk Trainer v1.0.69  [INSERT = hide, F11 = unload]", nullptr, ImGuiWindowFlags_None);
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
-    ImGui::Separator();
-    ImGui::Checkbox("God mode / full health", &g_trainer.god_mode);
-    ImGui::Checkbox("Spawn / Give menu (separate window: fuzzy search, give items/weapons/tomes, powerups)", &g_trainer.show_spawn_menu);
-    ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)", &g_trainer.enemy_noclip);
+    ImGui::SeparatorText("Player / Combat");
+    ImGui::Checkbox("God mode", &g_trainer.god_mode);
+    hover_tip("Keeps your HP at max every tick and patches PlayerHealth::Damage to return immediately (you cannot take damage).");
+    ImGui::Checkbox("Enemy no-clip", &g_trainer.enemy_noclip);
+    hover_tip("Disables Player <-> Enemy physics collision: enemies cannot push, pin or body-block you. Restores on toggle-off/unload.");
     {
         int dmg_steps = (int)lroundf(g_trainer.damage_mult);
         if (dmg_steps < 0) dmg_steps = 0;
         if (dmg_steps > 10000) dmg_steps = 10000;
-        if (ImGui::SliderInt("Damage boost: +10% steps (0=off, 10000=auto)", &dmg_steps, 0, 10000, "%d steps"))
+        if (ImGui::SliderInt("Damage boost steps", &dmg_steps, 0, 10000, "%d"))
             g_trainer.damage_mult = (float)dmg_steps;
+        hover_tip("Per-hit damage boost: adds the smallest integer number of +10% damage steps needed to make the hit lethal. 0 = off (vanilla damage). 10000 = AUTO (no cap, tracks enemy HP). Already-lethal 1x hits are untouched. Separate from the Stats tab DamageMultiplier stat; both stack.");
         if (dmg_steps >= 10000)
-            ImGui::TextDisabled("  AUTO: smallest integer +10%% step count that one-shots (no cap, 1x kills untouched)");
+            ImGui::TextDisabled("AUTO: minimum steps to kill (no cap)");
         else
-            ImGui::TextDisabled("  cap x%.2f (+%.0f%% max), only boosts hits that don't already one-shot", 1.0 + 0.1 * dmg_steps, 10.0 * dmg_steps);
+            ImGui::TextDisabled("cap x%.2f (+%.0f%%), boosts non-lethal hits only", 1.0 + 0.1 * dmg_steps, 10.0 * dmg_steps);
         char dstep_s[40];
         if (g_trainer.dmg_last_step < 1e12) snprintf(dstep_s, sizeof(dstep_s), "%.0f", g_trainer.dmg_last_step);
         else snprintf(dstep_s, sizeof(dstep_s), "%.4g", g_trainer.dmg_last_step);
-        ImGui::TextDisabled("  last boosted hit: +%s steps (+%.0f%% dmg, x%.2f) | hits=%llu 1-shot=%llu boosted=%llu",
-                            dstep_s, g_trainer.dmg_last_step * 10.0, 1.0 + 0.1 * g_trainer.dmg_last_step,
+        ImGui::TextDisabled("last +%s steps (+%.0f%% dmg) | hits %llu 1-shot %llu boosted %llu",
+                            dstep_s, g_trainer.dmg_last_step * 10.0,
                             (unsigned long long)g_trainer.dmg_hits, (unsigned long long)g_trainer.dmg_onehit,
                             (unsigned long long)g_trainer.dmg_boosted);
     }
-    ImGui::SliderFloat("Movement speed", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
-    ImGui::SliderFloat("Interaction range", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
-    ImGui::SliderFloat("Pickup radius (XP crystals / gold)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
+    ImGui::SliderFloat("Move speed", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
+    hover_tip("Movement speed multiplier applied to PlayerMovementValues (move speed, max run speed, slide force). 1.0 = natural game speed.");
+    ImGui::SliderFloat("Interact range", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
+    hover_tip("Multiplier on DetectInteractables range (x1 = natural). Also expands the scan radius of Smart E, auto-collect and auto-open.");
+    ImGui::SliderFloat("Pickup radius", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
+    hover_tip("Forces the pickup radius stat (0x1D) and DetectPickups sphere radius in world units. 0 = game's natural pickup stat.");
+
+    ImGui::SeparatorText("Loot / Automation");
+    ImGui::Checkbox("Spawn / Give window", &g_trainer.show_spawn_menu);
+    hover_tip("Shows the separate Spawn / Give window: fuzzy search, give items/weapons/tomes, spawn powerups, Stats tab, Favorites tab (right-click rows to favorite).");
     ImGui::Checkbox("Skip unaffordable chests", &g_trainer.skip_chests);
-    ImGui::Checkbox("Free chests (price 0, 0 gold deducted on purchase)", &g_trainer.free_chests);
-    ImGui::Checkbox("Free interactions (all gold costs 0: summons, microwaves, shrines, level-up; traders still paid)", &g_trainer.free_interactions);
-    {
-        bool spoofer_always_on = true;
-        ImGui::BeginDisabled();
-        ImGui::Checkbox("Spoofer: ALWAYS ON (natural stats/telemetry sanitization + fail-closed upload gate; cannot be disabled)", &spoofer_always_on);
-        ImGui::EndDisabled();
-    }
-    ImGui::Checkbox("Auto-open affordable chests (best to worst: corrupt > ghost > normal, free first; same sorting as smart E)", &g_trainer.auto_chests);
-    ImGui::SliderFloat("Enemy difficulty  (0 = default; affects Difficulty stat only)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
+    hover_tip("Chests you cannot afford fail CanInteract, so E and auto-open skip them instead of sticking on 'Can't afford'.");
+    ImGui::Checkbox("Free chests", &g_trainer.free_chests);
+    hover_tip("Chest price is shown as 0 and the gold deduction on opening is cancelled. Also resets MoneyUtility.chestsPurchased to 0 so free chests don't inflate chest/trader prices.");
+    ImGui::Checkbox("Free interactions", &g_trainer.free_interactions);
+    hover_tip("All non-trader gold costs become 0: summons, microwaves, shrines, level-up banish/refresh/skip, chests. Trader shop buys stay paid.");
+    ImGui::Checkbox("Auto-open chests", &g_trainer.auto_chests);
+    hover_tip("Periodically opens the best affordable chest in range: free first, then corrupt > ghost > normal, nearest on ties (same order as Smart E). 3s pacing with spoofer.");
+    ImGui::Checkbox("Auto-collect freebies", &g_trainer.auto_freebies);
+    hover_tip("Auto-collects free interactables in range: pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests and burgers.");
+    ImGui::Checkbox("Smart E priority", &g_trainer.smart_interact);
+    hover_tip("When pressing E, picks the best actionable target in range: free things -> affordable paid items by quality -> traders/menu shrines last; skips unaffordable chests.");
+    ImGui::Checkbox("Auto-charge shrines", &g_trainer.shrine_charge);
+    hover_tip("Every live ChargeShrine thinks you are inside its zone, so all of them charge and complete automatically (each pops its reward encounter).");
+    ImGui::Checkbox("Perma Stonks", &g_trainer.perma_stonks);
+    hover_tip("Refreshes the Stonks gold powerup status effect every 3s during a run so it never expires (all kills give gold).");
+    ImGui::Checkbox("Bunnyhop", &g_trainer.bunnyhop);
+    hover_tip("Hold Space: when grounded, forces the jump-pressed input so MovementTick jumps again the moment the jump cooldown/ground check allows.");
+
+    ImGui::SeparatorText("Enemy control");
+    ImGui::SliderFloat("Enemy difficulty", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
+    hover_tip("Overrides EStat.Difficulty (%) for the gameplay consumer call sites only (enemy stats/scaling, summoner multiplier, stage/swarm target counts, summon interval). 0 = natural Difficulty. Stats panel and leaderboard upload stay natural. Does NOT touch the max enemies cap.");
     if (g_trainer.enemy_difficulty < 0.5f)
-        ImGui::TextDisabled("  0 = game's own difficulty, no modification");
+        ImGui::TextDisabled("0 = natural Difficulty stat");
     else
-        ImGui::TextDisabled("  gameplay consumers see %.0f%% (spawn rate/target count + enemy scaling); your real stat stays natural in stats/leaderboard",
-                            g_trainer.enemy_difficulty);
+        ImGui::TextDisabled("gameplay sees %.0f%% (stats/upload stay natural)", g_trainer.enemy_difficulty);
     {
         int max_en = g_trainer.max_enemies;
         if (max_en < 0) max_en = 0;
         if (max_en > 1000) max_en = 1000;
-        if (ImGui::SliderInt("Max enemies cap  (0 = game's own cap)", &max_en, 0, 1000, max_en <= 0 ? "game's own" : "%d"))
+        if (ImGui::SliderInt("Max enemies cap", &max_en, 0, 1000, max_en <= 0 ? "game's own" : "%d"))
             g_trainer.max_enemies = max_en;
+        hover_tip("0 = leave EnemyManager::GetNumMaxEnemies untouched (the game decides its natural cap). 1..1000 = force that exact concurrent enemy cap. Completely independent from Enemy difficulty.");
         if (g_trainer.max_enemies <= 0)
-            ImGui::TextDisabled("  0 = EnemyManager::GetNumMaxEnemies untouched (the game controls its own cap)");
+            ImGui::TextDisabled("0 = game's own max-enemy cap");
         else
-            ImGui::TextDisabled("  EnemyManager::GetNumMaxEnemies forced to %d (completely separate from enemy difficulty)", g_trainer.max_enemies);
+            ImGui::TextDisabled("cap forced to %d (independent of difficulty)", g_trainer.max_enemies);
     }
-    ImGui::SliderFloat("Luck  (0 = default, up to 1000%)", &g_trainer.luck, 0.0f, 1000.0f, "%.0f%%");
+    ImGui::SliderFloat("Luck", &g_trainer.luck, 0.0f, 1000.0f, "%.0f%%");
+    hover_tip("Overrides EStat.Luck (%) only for loot/chest/upgrade-offer roll consumers. 0 = natural Luck. Stats panel and leaderboard upload stay natural.");
     if (g_trainer.luck < 0.5f)
-        ImGui::TextDisabled("  0 = game's own luck, no modification");
+        ImGui::TextDisabled("0 = natural Luck stat");
     else
-        ImGui::TextDisabled("  loot/chest rolls see %.0f%%; your real Luck stat stays natural in stats/leaderboard", g_trainer.luck);
-    ImGui::Checkbox("Smart E priority: free first -> affordable paid best quality -> traders last", &g_trainer.smart_interact);
-    ImGui::Checkbox("Auto-collect free things", &g_trainer.auto_freebies);
-    ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests, burgers");
-    ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
-    ImGui::Checkbox("Perma Stonks (Stonks gold powerup effect never expires)", &g_trainer.perma_stonks);
-    ImGui::Checkbox("Bunnyhop (hold Space = jump again as soon as possible)", &g_trainer.bunnyhop);
-    ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
-    ImGui::TextDisabled("Powerup spawner lives in the Spawn / Give window (checkbox above).");
-    if (ImGui::Button("Save settings now")) g_trainer.save_settings();
-    ImGui::SameLine();
-    ImGui::TextDisabled("settings auto-save");
-    ImGui::Separator();
-    ImGui::TextWrapped("%s", g_trainer.status);
+        ImGui::TextDisabled("rolls see %.0f%% (stats/upload stay natural)", g_trainer.luck);
+
+    ImGui::SeparatorText("Safety / Spoofer");
+    {
+        bool spoofer_always_on = true;
+        ImGui::BeginDisabled();
+        ImGui::Checkbox("Spoofer (ALWAYS ON)", &spoofer_always_on);
+        ImGui::EndDisabled();
+        hover_tip("Mandatory anti-ban protection, cannot be disabled. Sanitizes uploaded leaderboard details, rebuilds the stat block from natural stats, keeps Potato flags/telemetry plausible, runs a fail-closed upload gate, and keeps live telemetry shaping running even if the safety guard fails.");
+    }
+    ImGui::Checkbox("Block leaderboard uploads", &g_trainer.block_uploads);
+    hover_tip("Upload kill-switch (default ON). ON = scores are never submitted (guard patches upload functions to return immediately). OFF = game may upload normally; the spoofer still sanitizes and the fail-closed upload gate still rejects invalid submissions. Sus anti-snitch is always ON and persists until restart.");
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", g_trainer.status);
+    ImGui::PopTextWrapPos();
     if (g_trainer.err[0]) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", g_trainer.err);
-    ImGui::Separator();
+
+    ImGui::SeparatorText("Guard / Settings");
+    ImGui::PushTextWrapPos(0.0f);
     if (g_guard_ok)
         ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "SAFETY GUARD: %s", g_guard_msg);
     else
         ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "SAFETY GUARD FAILED: %s", g_guard_msg);
-    ImGui::Checkbox("Block leaderboard uploads (kill-switch, default ON)", &g_trainer.block_uploads);
-    ImGui::TextDisabled("  ON = scores are never submitted (no uploads, no cheater flags); OFF = game may upload normally.");
-    ImGui::TextDisabled("  Sus anti-snitch (mods scan) is always ON. Upload block + anti-snitch persist after unload until restart.");
+    ImGui::PopTextWrapPos();
+    ImGui::Checkbox("Pause game while menu open", &g_trainer.pause_on_menu);
+    hover_tip("Sets Time.timeScale to 0 while this overlay is visible; restores it when you hide the menu or unload.");
+    if (ImGui::Button("Save settings now")) g_trainer.save_settings();
+    hover_tip("Immediately writes all toggles/sliders to overlay_full_settings.txt next to the game exe (fallback %LOCALAPPDATA%\\MegabonkOverlay). Settings also auto-save ~0.8s after changes.");
+    ImGui::SameLine();
+    ImGui::TextDisabled("auto-saved next to the game exe");
     ImGui::TextDisabled("Cheats restore on unload (F11).");
     ImGui::End();
 }
