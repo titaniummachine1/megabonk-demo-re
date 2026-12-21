@@ -2324,6 +2324,32 @@ struct Trainer {
         uint64_t now = GetTickCount64();
         if (now - last_ops < 250) return;
         last_ops = now;
+        // Live counter shaping: keep Potato damage / kills-per-minute buckets under 90% of the
+        // game's own thresholds so the validator never sets Damage / KillsPerMinute flags during play.
+        {
+            float dcaps[4] = {
+                rd<float>(potato_static + Off::POTATO_DMG_MIN1_MAX), rd<float>(potato_static + Off::POTATO_DMG_MIN2_MAX),
+                rd<float>(potato_static + Off::POTATO_DMG_MIN5_MAX), rd<float>(potato_static + Off::POTATO_DMG_MIN10_MAX) };
+            for (int i = 0; i < 4; i++) {
+                if (dcaps[i] > 0.0f) {
+                    float lim = dcaps[i] * 0.9f;
+                    uintptr_t a = potato_static + 0x10 + (uintptr_t)i * 4;
+                    float v = rd<float>(a);
+                    if (v > lim) write_mem(a, &lim, 4);
+                }
+            }
+            int mk[4] = {
+                rd<int>(potato_static + Off::POTATO_MAXKILLS1), rd<int>(potato_static + Off::POTATO_MAXKILLS2),
+                rd<int>(potato_static + Off::POTATO_MAXKILLS5), rd<int>(potato_static + Off::POTATO_MAXKILLS10) };
+            for (int i = 0; i < 4; i++) {
+                if (mk[i] > 0) {
+                    int lim = (int)((long long)mk[i] * 9 / 10);
+                    uintptr_t a = potato_static + 0x30 + (uintptr_t)i * 4;
+                    int v = rd<int>(a);
+                    if (v > lim) write_mem(a, &lim, 4);
+                }
+            }
+        }
         // Keep lastCollisionTime fresh so CheckCollision never flags 60s without enemy contact
         // (noclip + no-touch play would otherwise set the Collision bit).
         if (!my_time_static) {
@@ -3166,6 +3192,7 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
         long long need6 = (long long)(d[6] - 420) * 60;
         if (need6 > need_sec) need_sec = need6;
     }
+    if (need_sec > 0) need_sec += need_sec * 15 / 100; // +15% margin above the exact bound
     if (d[2] < 1) d[2] = 1;
     if (need_sec > d[2]) d[2] = (int)(need_sec > 2000000000LL ? 2000000000LL : need_sec);
     if (d[2] > 2000000000) d[2] = 2000000000;
