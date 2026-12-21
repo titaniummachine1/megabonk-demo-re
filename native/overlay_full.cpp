@@ -760,6 +760,7 @@ static void queue_powerup_request(int ePickup) {
 enum GiveKind { GIVE_ITEM = 1, GIVE_WEAPON = 2, GIVE_TOME = 3 };
 struct GiveReq { int kind; void* obj; int id; };
 static GiveReq g_give_queue[64];
+static SRWLOCK g_spawn_lock = SRWLOCK_INIT; // protects g_trainer.give_* / summon_enemies (main builds, render draws)
 static volatile LONG g_give_head = 0;
 static volatile LONG g_give_tail = 0;
 static void queue_give_request(int kind, void* obj, int id) {
@@ -927,7 +928,7 @@ struct Trainer {
     uint64_t settings_dirty_time = 0;
 
     // Spawn / Give menu state
-    bool show_spawn_menu = true; // TEMP default for live verification
+    bool show_spawn_menu = true; // separate Spawn/Give window visible; persisted in settings
     int  give_kind = 0;          // 0 items, 1 weapons, 2 tomes
     char give_search[64] = "";
     char summon_search[64] = "";
@@ -970,7 +971,7 @@ struct Trainer {
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
         mix(&max_enemies, 4);
-        mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1);
+        mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1); mix(&show_spawn_menu, 1);
         mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
         mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
         mix(&stat_proj, 4);
@@ -1004,6 +1005,7 @@ struct Trainer {
             else if (!strcmp(key, "auto_chests")) auto_chests = iv != 0;
             else if (!strcmp(key, "block_uploads")) block_uploads = iv != 0;
             else if (!strcmp(key, "spoofer")) spoofer = iv != 0;
+            else if (!strcmp(key, "show_spawn_menu")) show_spawn_menu = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "max_enemies")) max_enemies = (int)fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
@@ -1031,11 +1033,11 @@ struct Trainer {
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nmax_enemies=%d\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nmax_enemies=%d\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, max_enemies, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                block_uploads ? 1 : 0, spoofer ? 1 : 0,
+                block_uploads ? 1 : 0, spoofer ? 1 : 0, show_spawn_menu ? 1 : 0,
                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                 stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj);
         fclose(f);
@@ -2423,6 +2425,7 @@ struct Trainer {
         spawn_lists_built = true;
 
         typedef void* (__fastcall* NameFn)(void*, void*);
+        std::vector<SpawnEntry> v_items, v_weapons, v_tomes, v_enemies;
         auto fill = [&](std::vector<SpawnEntry>& out, uintptr_t entries, uintptr_t name_rva) {
             out.clear();
             if (!entries) return;
@@ -2447,12 +2450,22 @@ struct Trainer {
                 out.push_back(e);
             }
         };
-        fill(give_items, e_items, Off::ITEMDATA_GETINTERNALNAME_RVA);
-        fill(give_weapons, e_weapons, Off::WEAPONDATA_GETINTERNALNAME_RVA);
-        fill(give_tomes, e_tomes, Off::TOMEDATA_GETINTERNALNAME_RVA);
-        fill(summon_enemies, e_enemies, Off::ENEMYDATA_GETNAME_RVA);
+        fill(v_items, e_items, Off::ITEMDATA_GETINTERNALNAME_RVA);
+        fill(v_weapons, e_weapons, Off::WEAPONDATA_GETINTERNALNAME_RVA);
+        fill(v_tomes, e_tomes, Off::TOMEDATA_GETINTERNALNAME_RVA);
+        fill(v_enemies, e_enemies, Off::ENEMYDATA_GETNAME_RVA);
+        int n_items_loaded = (int)v_items.size(), n_weapons_loaded = (int)v_weapons.size();
+        int n_tomes_loaded = (int)v_tomes.size(), n_enemies_loaded = (int)v_enemies.size();
+        // Render thread draws these vectors in draw_spawn_menu; swap whole vectors under lock
+        // so it can never iterate a vector mid-clear/push_back.
+        AcquireSRWLockExclusive(&g_spawn_lock);
+        give_items.swap(v_items);
+        give_weapons.swap(v_weapons);
+        give_tomes.swap(v_tomes);
+        summon_enemies.swap(v_enemies);
+        ReleaseSRWLockExclusive(&g_spawn_lock);
         log_line("spawn menu: data loaded items=%d weapons=%d tomes=%d enemies=%d",
-                 (int)give_items.size(), (int)give_weapons.size(), (int)give_tomes.size(), (int)summon_enemies.size());
+                 n_items_loaded, n_weapons_loaded, n_tomes_loaded, n_enemies_loaded);
     }
 
     void process_give_requests(void* di_self) {
@@ -2929,6 +2942,7 @@ static void draw_spawn_menu() {
         ImGui::End();
         return;
     }
+    AcquireSRWLockShared(&g_spawn_lock);
     ImGui::TextDisabled("Right-click any entry to add/remove it in the Favorites tab (Give and Summon kept separately).");
     if (ImGui::BeginTabBar("##spawn_tabs")) {
         if (ImGui::BeginTabItem("Give")) {
@@ -3120,6 +3134,7 @@ static void draw_spawn_menu() {
         }
         ImGui::EndTabBar();
     }
+    ReleaseSRWLockShared(&g_spawn_lock);
     ImGui::End();
 }
 
@@ -3270,11 +3285,20 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
         if (!g_rtv || sd.BufferDesc.Width != g_rtv_w || sd.BufferDesc.Height != g_rtv_h) create_rtv(sw);
     }
 
+    // Global GetAsyncKeyState: only act on hotkeys while one of this process's windows is
+    // foreground (otherwise F11 in a browser or F5 elsewhere would unload/rescan the overlay).
+    bool focused = false;
+    {
+        HWND fg = GetForegroundWindow();
+        DWORD fg_pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &fg_pid);
+        focused = (fg_pid != 0 && fg_pid == GetCurrentProcessId());
+    }
     bool ins = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-    if (ins && !g_insert_prev) g_show_menu = !g_show_menu;
+    if (ins && !g_insert_prev && focused) g_show_menu = !g_show_menu;
     g_insert_prev = ins;
     bool f11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
-    if (f11 && !g_f11_prev) {
+    if (f11 && !g_f11_prev && focused) {
         g_f11_prev = f11;
         log_line("unload requested (F11)");
         request_unload();
@@ -3285,7 +3309,7 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     const int vks[10] = { VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10 };
     for (int i = 0; i < 10; i++) {
         bool d = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
-        if (d && !g_hotkey_prev[i]) {
+        if (d && !g_hotkey_prev[i] && focused) {
             switch (i) {
                 case 0: g_trainer.god_mode = !g_trainer.god_mode; log_line("hotkey F1: god_mode=%d", g_trainer.god_mode ? 1 : 0); break;
                 case 1: g_trainer.speed = fminf(10.0f, g_trainer.speed + 0.5f); log_line("hotkey F2: speed=%.2f", g_trainer.speed); break;
@@ -3511,9 +3535,15 @@ static void __fastcall hkMovementTick(void* self, void* method) {
 // (its timeout/despawn logic).
 static void __fastcall hkBorgarUpdate(void* self, void* method) {
     if (self && g_ga && g_guard_ok && g_trainer.auto_freebies && g_trainer.borgar_cache_ok &&
-        g_trainer.borgar_ph && g_trainer.pickup > 0.0f &&
+        g_trainer.borgar_ph &&
         !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
         float radius = g_trainer.pickup;
+        if (radius <= 0.0f) {
+            // 0 = natural pickup radius: use the game's own stat (pickup hook is unpatched then).
+            typedef float (__fastcall* GetStatFn)(int, void*);
+            radius = ((GetStatFn)(g_ga + Off::PICKUP_GETSTAT_RVA))(Off::DP_PICKUP_STAT_ID, nullptr);
+            if (!(radius > 0.0f) || radius > 3000.0f) radius = 3.0f;
+        }
         if (radius < 3.0f) radius = 3.0f;
         if (radius > 3000.0f) radius = 3000.0f;
         float r2 = radius * radius;
