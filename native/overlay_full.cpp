@@ -2,7 +2,7 @@
 // Build: native/build_full.ps1 (MinGW-w64 g++). Inject: python native/inject.py native/megabonk_overlay_full.dll
 // Unload: F11 in game, or `python native/inject.py --unload`.
 //
-// Keys: INSERT = show/hide overlay, F1..F10 = trainer hotkeys, F11 = unload & restore cheats.
+// Keys: INSERT = show/hide overlay, F11 = unload & restore cheats (no other hotkeys).
 // Safety guard (upload kill-switch + Sus anti-snitch) is installed FIRST and intentionally stays
 // patched after overlay unload (persists until game restart).
 
@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cwchar>
 
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -28,14 +29,75 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 static const wchar_t* UNLOAD_EVENT_NAME = L"Local\\MegabonkOverlayUnload";
-static const char* SETTINGS_PATH = "C:\\gitProjects\\Megabonk CHeats\\native\\overlay_full_settings.txt";
-static const char* LOG_PATH      = "C:\\gitProjects\\Megabonk CHeats\\native\\overlay_full_log.txt";
+
+// Settings/log follow the game executable's directory. If that directory is not writable
+// (e.g. protected Program Files install), fall back to %LOCALAPPDATA%\MegabonkOverlay\.
+static wchar_t g_settings_path_w[MAX_PATH] = {};
+static wchar_t g_log_path_w[MAX_PATH] = {};
+static bool g_paths_ready = false;
+
+static void build_overlay_paths() {
+    if (g_paths_ready) return;
+    wchar_t exe[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    wchar_t dir[MAX_PATH] = {};
+    if (n > 0 && n < MAX_PATH) {
+        wcsncpy(dir, exe, MAX_PATH - 1);
+        dir[MAX_PATH - 1] = 0;
+        wchar_t* s1 = wcsrchr(dir, L'\\');
+        wchar_t* s2 = wcsrchr(dir, L'/');
+        if (s2 && (!s1 || s2 > s1)) s1 = s2;
+        if (s1) *s1 = 0;
+    }
+    auto join_path = [](wchar_t* out, size_t cap, const wchar_t* base, const wchar_t* file) {
+        if (cap < 2) return;
+        out[0] = 0;
+        if (base && base[0]) {
+            wcsncpy(out, base, cap - 1);
+            out[cap - 1] = 0;
+            size_t len = wcslen(out);
+            if (len + 1 < cap) { out[len++] = L'\\'; out[len] = 0; }
+        }
+        size_t len = wcslen(out);
+        if (len + 1 < cap) {
+            wcsncpy(out + len, file, cap - len - 1);
+            out[cap - 1] = 0;
+        }
+    };
+    wchar_t sp[MAX_PATH] = {}, lp[MAX_PATH] = {};
+    if (dir[0]) {
+        join_path(sp, MAX_PATH, dir, L"overlay_full_settings.txt");
+        join_path(lp, MAX_PATH, dir, L"overlay_full_log.txt");
+    }
+    bool writable = false;
+    if (lp[0]) {
+        FILE* t = _wfopen(lp, L"a");
+        if (t) { writable = true; fclose(t); }
+    }
+    if (!writable) {
+        wchar_t la[MAX_PATH] = {};
+        DWORD ln = GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH);
+        if (ln > 0 && ln < MAX_PATH) {
+            wchar_t fb[MAX_PATH] = {};
+            join_path(fb, MAX_PATH, la, L"MegabonkOverlay");
+            CreateDirectoryW(fb, nullptr);
+            join_path(sp, MAX_PATH, fb, L"overlay_full_settings.txt");
+            join_path(lp, MAX_PATH, fb, L"overlay_full_log.txt");
+        }
+    }
+    wcsncpy(g_settings_path_w, sp, MAX_PATH - 1);
+    g_settings_path_w[MAX_PATH - 1] = 0;
+    wcsncpy(g_log_path_w, lp, MAX_PATH - 1);
+    g_log_path_w[MAX_PATH - 1] = 0;
+    g_paths_ready = true;
+}
 
 // ---------------------------------------------------------------------------
 // logging (events + periodic status; append to file)
 // ---------------------------------------------------------------------------
 static void log_line(const char* fmt, ...) {
-    FILE* f = fopen(LOG_PATH, "a");
+    build_overlay_paths();
+    FILE* f = g_log_path_w[0] ? _wfopen(g_log_path_w, L"a") : nullptr;
     if (!f) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
@@ -85,7 +147,9 @@ static inline T rd(uintptr_t a) {
 // addresses into the overlay log once, then lets the exception continue.
 // ---------------------------------------------------------------------------
 static void crash_write(const char* s) {
-    HANDLE h = CreateFileA(LOG_PATH, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+    build_overlay_paths();
+    if (!g_log_path_w[0]) return;
+    HANDLE h = CreateFileW(g_log_path_w, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
     DWORD n = (DWORD)strlen(s), w = 0;
@@ -979,7 +1043,8 @@ struct Trainer {
     }
 
     void load_settings() {
-        FILE* f = fopen(SETTINGS_PATH, "r");
+        build_overlay_paths();
+        FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"r") : nullptr;
         if (!f) return;
         char line[256];
         while (fgets(line, sizeof(line), f)) {
@@ -1004,7 +1069,7 @@ struct Trainer {
             else if (!strcmp(key, "free_interactions")) free_interactions = iv != 0;
             else if (!strcmp(key, "auto_chests")) auto_chests = iv != 0;
             else if (!strcmp(key, "block_uploads")) block_uploads = iv != 0;
-            else if (!strcmp(key, "spoofer")) spoofer = iv != 0;
+            else if (!strcmp(key, "spoofer")) spoofer = true; // mandatory anti-ban protection: always ON
             else if (!strcmp(key, "show_spawn_menu")) show_spawn_menu = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
@@ -1028,10 +1093,12 @@ struct Trainer {
         log_line("settings stats loaded: dmg=%.0f aspd=%.0f crit=%.0f critdmg=%.0f move=%.0f ls=%.0f xp=%.0f gold=%.0f proj=%.0f (0=natural)",
                  stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                  stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj);
+        spoofer = true; // mandatory anti-ban protection: never disabled by settings
     }
 
     void save_settings() {
-        FILE* f = fopen(SETTINGS_PATH, "w");
+        build_overlay_paths();
+        FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"w") : nullptr;
         if (!f) return;
         fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nmax_enemies=%d\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
@@ -2250,7 +2317,7 @@ struct Trainer {
     // normal q1, nearest on ties) and triggers it through the game's own TryInteract path.
     void auto_chest_scan(void* di_self, uint64_t now) {
         if (!auto_chests || !g_ga || !di_self) return;
-        if (now - last_auto_chest < (spoofer ? 3000u : 1000u)) return;
+        if (now - last_auto_chest < 3000u) return;
         last_auto_chest = now;
         if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
         if (!chest_klass) return;
@@ -2523,7 +2590,7 @@ struct Trainer {
 
     // Spoofer: keep Potato.flags clear in live memory so the run never accumulates cheat flags.
     void apply_spoofer() {
-        if (!spoofer || !potato_static) return;
+        if (!potato_static) return; // spoofer is mandatory / always ON
         if (!readable(potato_static + 0x70, 4)) return;
         int fl = rd<int>(potato_static + Off::POTATO_FLAGS);
         if (fl != 0) {
@@ -2604,7 +2671,7 @@ struct Trainer {
                 stonks_refreshes = 0;
                 burgers_collected = 0;
                 auto_chests_opened = 0;
-                last_auto_chest = spoofer ? GetTickCount64() : 0; // spoofer: short grace before first chest
+                last_auto_chest = GetTickCount64(); // 3s pacing/grace before first chest
                 memset(g_fb_cache_col, 0, sizeof(g_fb_cache_col));
                 memset(g_fb_cache_ts, 0, sizeof(g_fb_cache_ts));
             }
@@ -2612,7 +2679,14 @@ struct Trainer {
     }
 
     void main_thread_tick(void* di_self, uint64_t now) {
-        if (!g_ga || !g_guard_ok) return;
+        if (!g_ga) return;
+        if (!g_guard_ok) {
+            // Cheats are disabled while the safety guard is failed, but the spoofer is mandatory
+            // anti-ban protection and must keep shaping telemetry at all times.
+            sync_run_generation();
+            apply_spoofer();
+            return;
+        }
         sync_run_generation();
         static bool logged_first_tick = false;
         if (!logged_first_tick) {
@@ -2646,6 +2720,7 @@ struct Trainer {
     }
 
     void tick() {
+        spoofer = true; // mandatory anti-ban protection: always ON
         if (!settings_loaded) {
             settings_loaded = true;
             load_settings();
@@ -2833,7 +2908,6 @@ static bool g_insert_prev = false;
 static bool g_f11_prev = false;
 static bool g_menu_was_open = false;
 static int  g_cursor_restore_count = 0;
-static bool g_hotkey_prev[10] = {};
 
 typedef BOOL (WINAPI* PresentFn)(IDXGISwapChain*, UINT, UINT);
 typedef HRESULT (WINAPI* ResizeBuffersFn)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
@@ -3144,9 +3218,9 @@ static void draw_menu() {
     ImGui::Begin("Megabonk Trainer v1.0.69  [INSERT = hide, F11 = unload]", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
     ImGui::Separator();
-    ImGui::Checkbox("God mode / full health  (F1)", &g_trainer.god_mode);
+    ImGui::Checkbox("God mode / full health", &g_trainer.god_mode);
     ImGui::Checkbox("Spawn / Give menu (separate window: fuzzy search, give items/weapons/tomes, powerups)", &g_trainer.show_spawn_menu);
-    ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)  (F10)", &g_trainer.enemy_noclip);
+    ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)", &g_trainer.enemy_noclip);
     {
         int dmg_steps = (int)lroundf(g_trainer.damage_mult);
         if (dmg_steps < 0) dmg_steps = 0;
@@ -3165,13 +3239,18 @@ static void draw_menu() {
                             (unsigned long long)g_trainer.dmg_hits, (unsigned long long)g_trainer.dmg_onehit,
                             (unsigned long long)g_trainer.dmg_boosted);
     }
-    ImGui::SliderFloat("Movement speed  (F2 +0.5 / F3 -0.5 / F4 reset)", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
-    ImGui::SliderFloat("Interaction range  (F6 x100/off)", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
-    ImGui::SliderFloat("Pickup radius (XP crystals / gold)  (F7)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
-    ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
+    ImGui::SliderFloat("Movement speed", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
+    ImGui::SliderFloat("Interaction range", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
+    ImGui::SliderFloat("Pickup radius (XP crystals / gold)", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
+    ImGui::Checkbox("Skip unaffordable chests", &g_trainer.skip_chests);
     ImGui::Checkbox("Free chests (price 0, 0 gold deducted on purchase)", &g_trainer.free_chests);
     ImGui::Checkbox("Free interactions (all gold costs 0: summons, microwaves, shrines, level-up; traders still paid)", &g_trainer.free_interactions);
-    ImGui::Checkbox("Spoofer (believable leaderboard data: natural Difficulty/Luck stats, clean telemetry + no Potato cheat flags)", &g_trainer.spoofer);
+    {
+        bool spoofer_always_on = true;
+        ImGui::BeginDisabled();
+        ImGui::Checkbox("Spoofer: ALWAYS ON (natural stats/telemetry sanitization + fail-closed upload gate; cannot be disabled)", &spoofer_always_on);
+        ImGui::EndDisabled();
+    }
     ImGui::Checkbox("Auto-open affordable chests (best to worst: corrupt > ghost > normal, free first; same sorting as smart E)", &g_trainer.auto_chests);
     ImGui::SliderFloat("Enemy difficulty  (0 = default; affects Difficulty stat only)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
     if (g_trainer.enemy_difficulty < 0.5f)
@@ -3196,7 +3275,7 @@ static void draw_menu() {
     else
         ImGui::TextDisabled("  loot/chest rolls see %.0f%%; your real Luck stat stays natural in stats/leaderboard", g_trainer.luck);
     ImGui::Checkbox("Smart E priority: free first -> affordable paid best quality -> traders last", &g_trainer.smart_interact);
-    ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
+    ImGui::Checkbox("Auto-collect free things", &g_trainer.auto_freebies);
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests, burgers");
     ImGui::Checkbox("All Charge Shrines think you are in range (charge automatically)", &g_trainer.shrine_charge);
     ImGui::Checkbox("Perma Stonks (Stonks gold powerup effect never expires)", &g_trainer.perma_stonks);
@@ -3205,7 +3284,7 @@ static void draw_menu() {
     ImGui::TextDisabled("Powerup spawner lives in the Spawn / Give window (checkbox above).");
     if (ImGui::Button("Save settings now")) g_trainer.save_settings();
     ImGui::SameLine();
-    ImGui::TextDisabled("settings auto-save (F5 = rescan)");
+    ImGui::TextDisabled("settings auto-save");
     ImGui::Separator();
     ImGui::TextWrapped("%s", g_trainer.status);
     if (g_trainer.err[0]) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", g_trainer.err);
@@ -3306,32 +3385,6 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     }
     g_f11_prev = f11;
 
-    const int vks[10] = { VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10 };
-    for (int i = 0; i < 10; i++) {
-        bool d = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
-        if (d && !g_hotkey_prev[i] && focused) {
-            switch (i) {
-                case 0: g_trainer.god_mode = !g_trainer.god_mode; log_line("hotkey F1: god_mode=%d", g_trainer.god_mode ? 1 : 0); break;
-                case 1: g_trainer.speed = fminf(10.0f, g_trainer.speed + 0.5f); log_line("hotkey F2: speed=%.2f", g_trainer.speed); break;
-                case 2: g_trainer.speed = fmaxf(1.0f, g_trainer.speed - 0.5f); log_line("hotkey F3: speed=%.2f", g_trainer.speed); break;
-                case 3: g_trainer.speed = 2.0f; log_line("hotkey F4: speed=2.00"); break;
-                case 4:
-                    g_trainer.ph_addr = 0; g_trainer.pm_inst = 0; g_trainer.mv_addr = 0;
-                    g_trainer.mv_has = false;
-                    g_trainer.di_addr = 0; g_trainer.di_has = false;
-                    g_trainer.dp_addr = 0; g_trainer.pickup_applied_collider = 0;
-                    log_line("hotkey F5: rescan");
-                    break;
-                case 5: g_trainer.interact = (g_trainer.interact > 1.0001f) ? 1.0f : 100.0f; log_line("hotkey F6: interact=%.0f", g_trainer.interact); break;
-                case 6: g_trainer.pickup = (g_trainer.pickup > 0.0f) ? 0.0f : 500.0f; log_line("hotkey F7: pickup=%.0f", g_trainer.pickup); break;
-                case 7: g_trainer.skip_chests = !g_trainer.skip_chests; log_line("hotkey F8: skip_chests=%d", g_trainer.skip_chests ? 1 : 0); break;
-                case 8: g_trainer.auto_freebies = !g_trainer.auto_freebies; log_line("hotkey F9: auto_freebies=%d", g_trainer.auto_freebies ? 1 : 0); break;
-                case 9: g_trainer.enemy_noclip = !g_trainer.enemy_noclip; log_line("hotkey F10: enemy_noclip=%d", g_trainer.enemy_noclip ? 1 : 0); break;
-            }
-        }
-        g_hotkey_prev[i] = d;
-    }
-
     g_trainer.tick();
 
     if (g_show_menu != g_menu_was_open) {
@@ -3366,9 +3419,9 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
 
 static void __fastcall hkDIUpdate(void* self, void* method) {
     bool ext_unload = g_ext_unload_evt && WaitForSingleObject(g_ext_unload_evt, 0) == WAIT_OBJECT_0;
-    if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !ext_unload && !g_render_done) {
+    if (g_ga && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !ext_unload && !g_render_done) {
         init_il2cpp_api();
-        if (g_trainer.pause_on_menu) {
+        if (g_guard_ok && g_trainer.pause_on_menu) {
             if (g_show_menu && !g_paused_by_menu) {
                 g_saved_timescale = read_time_scale();
                 write_time_scale(0.0f);
@@ -3407,6 +3460,7 @@ static void spoof_clear_flags_fast();
 static void __fastcall hkEnemyDamage(void* self, void* container, void* method) {
     if (!g_ga || !g_guard_ok || InterlockedCompareExchange(&g_unload_requested, 0, 0) || g_render_done) {
         if (oEnemyDamage) oEnemyDamage(self, container, method);
+        if (g_ga && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) spoof_clear_flags_fast();
         return;
     }
     float steps_f = g_trainer.damage_mult;
@@ -3473,7 +3527,7 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
             // Spoofer multi-hit: if the required boost is > x2.0 and can be split into 2..16
             // plausible hits (each <= x2.0), deliver them as separate Enemy::Damage calls so the
             // monster dies from several believable hits instead of one huge hit.
-            if (g_trainer.spoofer && orig > 0.0f && desired > orig && hp > 0.0f) {
+            if (orig > 0.0f && desired > orig && hp > 0.0f) {
                 float need_factor = desired / orig;
                 if (need_factor > 2.0f) {
                     int n = (int)ceilf(need_factor / 2.0f);
@@ -3863,7 +3917,7 @@ static bool spoof_verify_hash(int score, int* d) {
 }
 
 static void spoof_clear_flags_fast() {
-    if (!g_trainer.spoofer || !g_trainer.potato_static) return;
+    if (!g_trainer.potato_static) return; // spoofer always ON
     if (!readable(g_trainer.potato_static + Off::POTATO_FLAGS, 4)) return;
     int fl = rd<int>(g_trainer.potato_static + Off::POTATO_FLAGS);
     if (fl != 0) {
@@ -3893,12 +3947,13 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
         uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
         from_upload = (ret == 0x3E34BC); // UploadScore's call site
     }
-    // Guard failed => cheats disabled (no spoofer/sanitizer on other CanShowScore callers).
-    // Our own upload stays fail-closed while the upload kill-switch setting is ON.
-    if (!g_ga || !g_guard_ok) {
+    // Spoofer is mandatory and always runs. If the safety guard is failed (upload gate patches
+    // not installed) our own upload is still fail-closed via the kill-switch below.
+    if (!g_ga) {
         if (from_upload && InterlockedCompareExchange(&g_block_uploads, 0, 0) != 0) return 0;
         return oCanShowScore ? oCanShowScore(ctx, score, details, outmsg, extra) : 0;
     }
+    if (from_upload && !g_guard_ok && InterlockedCompareExchange(&g_block_uploads, 0, 0) != 0) return 0;
     int len = 0;
     int* dp = nullptr;
     if (details && readable((uintptr_t)details + 0x18, 4)) {
@@ -3910,7 +3965,7 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
     // (LeaderboardUtility::GetEntriesKills, SteamLeaderboardNew::OnDownloadResultsGlobal,
     // LeaderboardUiNew::Refresh) validate downloaded/global entries; mutating their detail
     // arrays would alter/clean OTHER players' entries in our local view.
-    if (g_trainer.spoofer && dp && from_upload) spoof_sanitize_details(dp, true);
+    if (dp && from_upload) spoof_sanitize_details(dp, true);
     unsigned char r = oCanShowScore ? oCanShowScore(ctx, score, details, outmsg, extra) : 0;
     if (from_upload) {
         char msg[160] = "";
@@ -3944,6 +3999,7 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
             log_line("upload gate: REJECTED invalid submission (score=%d reason=%d orig_canshow=%d msg='%s') -> auto re-engaging upload kill-switch",
                      score, why, (int)r, msg);
             g_trainer.block_uploads = true; // fail-closed: next render tick restores the upload kill-switch patches
+            if (!g_guard_ok) InterlockedExchange(&g_block_uploads, 1); // guard failed: enforce immediately too
             return 0;
         }
     }

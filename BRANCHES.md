@@ -83,10 +83,20 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
 ```
 
 - `INSERT` show/hide menu, `F11` unload (or `python native\inject.py --unload`).
-- `F1` god mode, `F2`/`F3`/`F4` speed +/-0.5 / reset, `F5` rescan, `F6` interact x100/off,
-  `F7` pickup radius 500/off, `F8` skip unaffordable chests, `F9` auto-collect free things,
-  `F10` enemy no-clip.
-- **Auto-collect free things** (`F9`, default ON): scans colliders around the player within the
+- No `F1`..`F10` hotkeys (menu-only controls; a rebindable key system is planned later). Hotkeys
+  are ignored unless a window of the game process is foreground.
+- Settings/log follow the game executable directory (`<exe_dir>\overlay_full_settings.txt` and
+  `<exe_dir>\overlay_full_log.txt`); if that directory is not writable they fall back to
+  `%LOCALAPPDATA%\MegabonkOverlay\`. `show_spawn_menu`, stats sliders, difficulty/luck/max enemies
+  and all toggles persist there.
+- **Spoofer is ALWAYS ON** (cannot be disabled; menu shows it disabled/checked): uploaded
+  leaderboard telemetry is sanitized at all times, stats block rebuilt from natural stats, and
+  the upload gate is fail-closed (invalid submission -> return 0 + re-engage upload kill-switch).
+  Live Potato telemetry shaping also keeps running if the safety guard fails (cheats stay off).
+- **Enemy difficulty** slider only affects the `EStat.Difficulty` gameplay consumers; **Max
+  enemies cap** is a separate slider (`0` = game's own `EnemyManager::GetNumMaxEnemies`, `1..1000`
+  = direct cap override), completely independent of difficulty.
+- **Auto-collect free things** (default ON): scans colliders around the player within the
   current interaction range (`Physics.OverlapSphere` + `GetComponent<BaseInteractable>`, the same
   path `DetectInteractables::FixedUpdate` uses) and calls the verified virtual `CanInteract` /
   `Interact` on free interactables: pots/urns, bananarang, magnet and Moai shrines, tumbleweed,
@@ -100,7 +110,7 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   the interactable and `Interact()`'s bool result, so auto-broken pots and auto-activated shrines
   count toward quests/stats exactly like manual E interactions.
 - **Monster-drop chests** (`OpenChest`, trigger-based chests dropped by enemies, included in
-  auto-collect / `F9`): a throttled background heap sweep finds live `OpenChest` instances; the
+  auto-collect): a throttled background heap sweep finds live `OpenChest` instances; the
   main thread waits out the 0.6 s drop delay (`readyForPickupTime` vs `MyTime.time`) and grants
   the item through the game's own `ChestUtility::OpenChestNoAnimation(chestType)` (same call as
   the `skip_chest_animation` setting, uses luck stat + `ItemUtility::GetRandomChestItem` +
@@ -122,7 +132,7 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   "Combo: Nuke + Rage + Haste". Requests are queued from the menu render thread and executed on
   the main thread inside the `DetectInteractables::Update` hook. Verified live: `powerup spawned:
   EPickup 3 pickup=0x... pos=(feet)` (status `pu N`).
-- **Powerup pickup magnet** (part of Auto-collect / `F9`, default ON): `Pickup::OnTriggerStay` has
+- **Powerup pickup magnet** (part of Auto-collect, default ON): `Pickup::OnTriggerStay` has
   a 4-unit distance gate (`72 18` jb at RVA `0x4d7398`, `dist^2 <= 16`) for non-XP/Gold pickups
   (powerups, health, silver) even when they overlap the player's giant `DetectPickups` sphere.
   The overlay NOPs those 2 bytes while Auto-collect is ON (restored on toggle-off / unload), so
@@ -177,12 +187,13 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
   `VirtualQuery` check. During a stage transition the game could free a region between the check
   and the copy, faulting in `ucrtbase!memmove` (the overlay imports CRT via UCRT); RPM fails
   gracefully instead.
-- **Enemy no-clip** (`F10`, default ON, independent of god mode): calls
+- **Enemy no-clip** (default ON, independent of god mode): calls
   `Physics.IgnoreLayerCollision(Player, Enemy, true)` every tick (layers resolved via
   `LayerMask::NameToLayer`), the same pair the game toggles for damage i-frames, so enemies cannot
   push/pin the player. Restored on unload.
 - Safety guard is installed first (fail-closed) and stays active after overlay unload until the
-  game restarts; cheat patches restore on unload. Settings auto-save to `native/overlay_full_settings.txt`.
+  game restarts; cheat patches restore on unload. Settings auto-save next to the game executable
+  (`overlay_full_settings.txt`; fallback `%LOCALAPPDATA%\MegabonkOverlay\`).
 - Background scanner only scans while `Potato.isRunning` is set (idle in menus); instances are
   re-scanned on each new run.
 - The Python trainer's Tkinter window (`megabonk_trainer.py` GUI) is a debug fallback only; the
