@@ -325,16 +325,39 @@ static void guard_log_state(const char* s) {
     }
 }
 
+static volatile LONG g_block_uploads = 1; // 1 = leaderboard upload kill-switch active (default, fail-closed)
+static bool g_native_patched = false;
+static uintptr_t g_native_addr = 0;
+static uint8_t g_native_orig[3] = {};
+
 static bool guard_patches_intact() {
     if (!g_ga) return false;
+    bool block = g_block_uploads != 0;
     for (const auto& gp : kGuardPatches) {
         uintptr_t a = g_ga + gp.rva;
         if (!readable(a, gp.patch_len)) return false;
-        if (memcmp((void*)a, gp.patch, gp.patch_len) != 0) return false;
+        bool is_sus = (gp.rva == Off::SUS_CHECKMODS_RVA);
+        if (is_sus || block) {
+            if (memcmp((void*)a, gp.patch, gp.patch_len) != 0) return false;
+        } else {
+            if (memcmp((void*)a, gp.expect, gp.patch_len) != 0) return false;
+        }
+    }
+    if (g_native_patched && g_native_addr) {
+        if (!readable(g_native_addr, 3)) return false;
+        if (block) {
+            if (memcmp((void*)g_native_addr, "\x31\xC0\xC3", 3) != 0) return false;
+        } else {
+            if (memcmp((void*)g_native_addr, g_native_orig, 3) != 0) return false;
+        }
     }
     return true;
 }
 
+// Installs/maintains the guard patches according to g_block_uploads:
+//  - anti-snitch Sus::CheckMods -> false is ALWAYS patched;
+//  - upload gates are patched (blocked) when g_block_uploads != 0, restored to original bytes
+//    (uploads allowed) when 0.
 static bool install_guard() {
     if (!g_ga) {
         g_guard_ok = false;
@@ -342,8 +365,11 @@ static bool install_guard() {
         guard_log_state(g_guard_msg);
         return false;
     }
+    bool block = g_block_uploads != 0;
     int uploads = 0, ac = 0;
     for (const auto& gp : kGuardPatches) {
+        bool is_sus = (gp.rva == Off::SUS_CHECKMODS_RVA);
+        bool want_patch = is_sus || block;
         uintptr_t a = g_ga + gp.rva;
         if (!readable(a, gp.expect_len)) {
             g_guard_ok = false;
@@ -352,14 +378,23 @@ static bool install_guard() {
             return false;
         }
         uint8_t cur[8] = {};
-        memcpy(cur, (void*)a, gp.expect_len);
-        bool already = (memcmp(cur, gp.patch, gp.patch_len) == 0);
-        if (!already) {
-            if (memcmp(cur, gp.expect, gp.expect_len) != 0) {
+        memcpy(cur, (void*)a, gp.patch_len);
+        bool is_patched = memcmp(cur, gp.patch, gp.patch_len) == 0;
+        if (is_patched && !want_patch) {
+            if (!write_mem(a, gp.expect, gp.patch_len, true) || memcmp((void*)a, gp.expect, gp.patch_len) != 0) {
+                g_guard_ok = false;
+                snprintf(g_guard_msg, sizeof(g_guard_msg), "failed: restore %s failed", gp.name);
+                guard_log_state(g_guard_msg);
+                return false;
+            }
+        } else if (!is_patched && want_patch) {
+            uint8_t full[8] = {};
+            memcpy(full, (void*)a, gp.expect_len);
+            if (memcmp(full, gp.expect, gp.expect_len) != 0) {
                 g_guard_ok = false;
                 snprintf(g_guard_msg, sizeof(g_guard_msg),
                          "failed: unexpected bytes for %s at 0x%llx (got %02x %02x %02x %02x %02x, wrong game build?)",
-                         gp.name, (unsigned long long)gp.rva, cur[0], cur[1], cur[2], cur[3], cur[4]);
+                         gp.name, (unsigned long long)gp.rva, full[0], full[1], full[2], full[3], full[4]);
                 guard_log_state(g_guard_msg);
                 return false;
             }
@@ -369,37 +404,68 @@ static bool install_guard() {
                 guard_log_state(g_guard_msg);
                 return false;
             }
+        } else if (!is_patched && !want_patch) {
+            // restored state expected: first patch_len bytes must equal original
+            if (memcmp((void*)a, gp.expect, gp.patch_len) != 0) {
+                g_guard_ok = false;
+                snprintf(g_guard_msg, sizeof(g_guard_msg), "failed: unexpected bytes for %s at 0x%llx (wrong game build?)", gp.name, (unsigned long long)gp.rva);
+                guard_log_state(g_guard_msg);
+                return false;
+            }
         }
-        if (gp.rva == Off::SUS_CHECKMODS_RVA) ac++; else uploads++;
+        if (is_sus) ac++; else uploads++;
     }
 
     // native steam_api64.dll export backstop (only if stock Valve code; packed emulator skipped)
     const char* native_msg = "steam_api64 export not found";
     HMODULE st = GetModuleHandleW(L"steam_api64.dll");
     if (st) {
-        FARPROC p = GetProcAddress(st, Off::STEAM_UPLOAD_EXPORT);
-        if (p) {
-            uint8_t code[8] = {};
-            bool can_read = readable((uintptr_t)p, 8);
-            if (can_read) memcpy(code, (void*)p, 8);
-            if (can_read && code[0] == 0x31 && code[1] == 0xC0 && code[2] == 0xC3) {
-                native_msg = "steam upload export already blocked";
-            } else if (can_read && (code[0] == 0x48 || code[0] == 0x4C || code[0] == 0x40 ||
-                                    code[0] == 0xE9 || code[0] == 0xFF || code[0] == 0x55 ||
-                                    code[0] == 0x53)) {
-                uint8_t np[3] = {0x31, 0xC0, 0xC3}; // xor eax,eax; ret
-                if (write_mem((uintptr_t)p, np, 3, true) && memcmp((void*)p, np, 3) == 0)
-                    native_msg = "steam upload export blocked (native)";
-                else
-                    native_msg = "native export patch failed (game gates active)";
+        if (!g_native_addr) {
+            FARPROC p = GetProcAddress(st, Off::STEAM_UPLOAD_EXPORT);
+            if (p) {
+                uint8_t code[8] = {};
+                bool can_read = readable((uintptr_t)p, 8);
+                if (can_read) memcpy(code, (void*)p, 8);
+                if (can_read && code[0] == 0x31 && code[1] == 0xC0 && code[2] == 0xC3) {
+                    native_msg = "steam upload export already blocked";
+                } else if (can_read && (code[0] == 0x48 || code[0] == 0x4C || code[0] == 0x40 ||
+                                        code[0] == 0xE9 || code[0] == 0xFF || code[0] == 0x55 ||
+                                        code[0] == 0x53)) {
+                    if (block) {
+                        uint8_t np[3] = {0x31, 0xC0, 0xC3}; // xor eax,eax; ret
+                        if (write_mem((uintptr_t)p, np, 3, true) && memcmp((void*)p, np, 3) == 0) {
+                            g_native_addr = (uintptr_t)p;
+                            memcpy(g_native_orig, code, 3);
+                            g_native_patched = true;
+                            native_msg = "steam upload export blocked (native)";
+                        } else {
+                            native_msg = "native export patch failed (game gates active)";
+                        }
+                    } else {
+                        native_msg = "steam upload export left untouched (uploads allowed)";
+                    }
+                } else {
+                    native_msg = "packed/offline steam emulator (not patched, already offline)";
+                }
+            }
+        } else if (g_native_patched && g_native_addr && readable(g_native_addr, 3)) {
+            if (block) {
+                uint8_t np[3] = {0x31, 0xC0, 0xC3};
+                if (memcmp((void*)g_native_addr, np, 3) != 0) write_mem(g_native_addr, np, 3, true);
+                native_msg = "steam upload export blocked (native)";
             } else {
-                native_msg = "packed/offline steam emulator (not patched, already offline)";
+                if (memcmp((void*)g_native_addr, g_native_orig, 3) != 0) write_mem(g_native_addr, g_native_orig, 3, true);
+                native_msg = "steam upload export restored (uploads allowed)";
             }
         }
     }
     g_guard_ok = true;
-    snprintf(g_guard_msg, sizeof(g_guard_msg), "ON (%d upload gates + %d anti-snitch, %s; persists until game restart)",
-             uploads, ac, native_msg);
+    if (block)
+        snprintf(g_guard_msg, sizeof(g_guard_msg),
+                 "ON (%d upload gates BLOCKED + %d anti-snitch, %s; persists until game restart)", uploads, ac, native_msg);
+    else
+        snprintf(g_guard_msg, sizeof(g_guard_msg),
+                 "ON (uploads ALLOWED by toggle, %d anti-snitch, %s)", ac, native_msg);
     guard_log_state(g_guard_msg);
     return true;
 }
@@ -710,6 +776,7 @@ struct Trainer {
     bool  free_chests = false;    // chests cost 0 gold (price display 0, no gold deducted on purchase)
     bool  free_interactions = true; // all gold costs 0 (summons, microwaves, shrines, level-up banish/refresh/skip, chests); trader buys stay paid
     bool  auto_chests = true;     // auto-open affordable chests in range, best quality (corrupt>ghost>normal, free first) to worst
+    bool  block_uploads = true;   // leaderboard upload kill-switch toggle (default ON = never submit; OFF = allow normal uploads, anti-snitch stays)
     float enemy_difficulty = 0.0f; // 0 = default/native difficulty (no modification); 1..600 = override EStat.Difficulty %
     float luck = 0.0f;            // 0 = default/native luck (no modification); 1..1000 = override EStat.Luck %
 
@@ -842,7 +909,7 @@ struct Trainer {
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
-        mix(&auto_chests, 1);
+        mix(&auto_chests, 1); mix(&block_uploads, 1);
         return h;
     }
 
@@ -871,23 +938,26 @@ struct Trainer {
             else if (!strcmp(key, "free_chests")) free_chests = iv != 0;
             else if (!strcmp(key, "free_interactions")) free_interactions = iv != 0;
             else if (!strcmp(key, "auto_chests")) auto_chests = iv != 0;
+            else if (!strcmp(key, "block_uploads")) block_uploads = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d blocklb=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0);
+                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
+                 block_uploads ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
-                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0);
+                damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
+                block_uploads ? 1 : 0);
         fclose(f);
     }
 
@@ -2307,6 +2377,18 @@ struct Trainer {
         resolve_classes();
         uint64_t now = GetTickCount64();
 
+        // User toggle: leaderboard upload kill-switch (default ON = blocked, fail-closed).
+        if (g_guard_ok && (int)InterlockedCompareExchange(&g_block_uploads, 0, 0) != (block_uploads ? 1 : 0)) {
+            InterlockedExchange(&g_block_uploads, block_uploads ? 1 : 0);
+            g_last_guard_log[0] = 0;
+            install_guard();
+            log_line("guard: user toggle -> uploads %s", block_uploads ? "BLOCKED" : "ALLOWED (anti-snitch stays on)");
+            if (!g_guard_ok) {
+                snprintf(status, sizeof(status), "SAFETY GUARD FAILED - cheats disabled: %s", g_guard_msg);
+                return;
+            }
+        }
+
         // Safety guard: retry while failed, verify/re-assert periodically while active.
         static uint64_t last_guard_attempt = 0;
         if (!g_guard_ok) {
@@ -2379,7 +2461,8 @@ struct Trainer {
         static uint64_t last_status_log = 0;
         if (now - last_status_log >= 3000) {
             last_status_log = now;
-            log_line("status: %s | err=%s | guard=%s", status, err[0] ? err : "-", g_guard_ok ? "ON" : "FAILED");
+            log_line("status: %s | err=%s | guard=%s", status, err[0] ? err : "-",
+                     g_guard_ok ? (g_block_uploads ? "ON(blocked)" : "ON(uploads-allowed)") : "FAILED");
         }
     }
 
@@ -2584,7 +2667,9 @@ static void draw_menu() {
         ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "SAFETY GUARD: %s", g_guard_msg);
     else
         ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "SAFETY GUARD FAILED: %s", g_guard_msg);
-    ImGui::TextDisabled("Leaderboard upload kill-switch + Sus anti-snitch stay active after unload (until game restart).");
+    ImGui::Checkbox("Block leaderboard uploads (kill-switch, default ON)", &g_trainer.block_uploads);
+    ImGui::TextDisabled("  ON = scores are never submitted (no uploads, no cheater flags); OFF = game may upload normally.");
+    ImGui::TextDisabled("  Sus anti-snitch (mods scan) is always ON. Upload block + anti-snitch persist after unload until restart.");
     ImGui::TextDisabled("Cheats restore on unload (F11).");
     ImGui::End();
 }
