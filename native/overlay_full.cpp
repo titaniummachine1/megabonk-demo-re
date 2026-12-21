@@ -3310,23 +3310,69 @@ static void spoof_log_capture(int score, int* d, int canshow) {
              d[41], d[42], d[43], d[44], d[45], d[46], d[47], d[48], d[49], d[50], d[51], d[52], d[53], d[54], d[55]);
 }
 
+static void read_il2cpp_string_ascii(void* s, char* out, size_t maxn) {
+    out[0] = 0;
+    if (!s) return;
+    uintptr_t sp = (uintptr_t)s;
+    if (!readable(sp + 0x14, 4)) return;
+    int len = rd<int>(sp + 0x10);
+    if (len < 0 || len > 240) return;
+    size_t o = 0;
+    for (int i = 0; i < len && o + 1 < maxn; i++) {
+        uint16_t c = rd<uint16_t>(sp + 0x14 + (uintptr_t)i * 2);
+        out[o++] = (c >= 32 && c < 127) ? (char)c : '?';
+    }
+    out[o] = 0;
+}
+
 static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* details, void* outmsg, void* extra) {
     bool from_upload = false;
     if (g_ga) {
         uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
         from_upload = (ret == 0x3E34BC); // UploadScore's call site
     }
+    int len = 0;
     int* dp = nullptr;
     if (details && readable((uintptr_t)details + 0x18, 4)) {
-        int len = rd<int>((uintptr_t)details + 0x18);
+        len = rd<int>((uintptr_t)details + 0x18);
         uintptr_t data = (uintptr_t)details + 0x20;
         if (len >= 56 && readable(data, 56 * 4)) dp = (int*)data;
     }
     if (g_trainer.spoofer && dp) spoof_sanitize_details(dp, from_upload);
     unsigned char r = oCanShowScore ? oCanShowScore(ctx, score, details, outmsg, extra) : 0;
-    if (from_upload && dp && g_upload_capture_budget > 0) {
-        g_upload_capture_budget--;
-        spoof_log_capture(score, dp, r ? 1 : 0);
+    if (from_upload) {
+        char msg[160] = "";
+        if (outmsg && readable((uintptr_t)outmsg, 8)) {
+            void* msgstr = rd<void*>((uintptr_t)outmsg);
+            read_il2cpp_string_ascii(msgstr, msg, sizeof(msg));
+        }
+        // Fail-closed upload gate: only let a submission through if the game's own validator
+        // accepted it AND all critical invariants hold. If anything cannot be fixed/validated,
+        // reject the submission (force CanShowScore false -> UploadScore skips the upload) and
+        // automatically re-engage the upload kill-switch.
+        bool ok = (r != 0) && dp != nullptr;
+        int why = ok ? 0 : 1; // 1 = original CanShowScore rejected / missing details
+        if (ok) {
+            if (dp[40] != 0) { ok = false; why = 2; }                          // Potato flags not clean
+            else if (dp[9] != dp[10] || dp[10] != score) { ok = false; why = 3; } // kills/score mismatch
+            else if (dp[2] <= 0) { ok = false; why = 4; }                      // invalid run time
+            else if (dp[10] > 10000 && (long long)dp[2] * 500 < (long long)dp[10]) { ok = false; why = 5; } // kills/sec
+            else if (dp[8] < 0) { ok = false; why = 6; }                       // negative XP
+            for (int i = 41; i <= 55 && ok; i++)
+                if (dp[i] < 0 || dp[i] > 100000000) { ok = false; why = 7; }   // absurd stat
+            for (int i = 26; i <= 33 && ok; i++)
+                if (dp[i] < 0) { ok = false; why = 8; }
+        }
+        if (g_upload_capture_budget > 0 && dp) {
+            g_upload_capture_budget--;
+            spoof_log_capture(score, dp, ok ? 1 : 0);
+        }
+        if (!ok) {
+            log_line("upload gate: REJECTED invalid submission (score=%d reason=%d orig_canshow=%d msg='%s') -> auto re-engaging upload kill-switch",
+                     score, why, (int)r, msg);
+            g_trainer.block_uploads = true; // fail-closed: next render tick restores the upload kill-switch patches
+            return 0;
+        }
     }
     return r;
 }
