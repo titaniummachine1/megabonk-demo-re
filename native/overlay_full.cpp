@@ -2999,18 +2999,30 @@ static void draw_spawn_menu() {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Stats")) {
-            ImGui::TextDisabled("Local stat modifiers (0 = off -> natural game stat).");
-            ImGui::TextDisabled("Spoofed leaderboard uploads always use the natural stats (never these sliders).");
+            ImGui::TextDisabled("Local stat modifiers: 0 = natural (the game's own value is used).");
+            ImGui::TextDisabled("Spoofed leaderboard uploads always keep the natural stats (never these sliders).");
+            ImGui::TextDisabled("These override EStat values inside the game's formulas. NOTE: 'Damage multiplier'");
+            ImGui::TextDisabled("here is the DamageMultiplier STAT (0x0C); the main menu 'Damage boost (+10% steps)' is");
+            ImGui::TextDisabled("a separate per-hit lethal-adjust on DamageContainer damage. They stack if both are set.");
             ImGui::Separator();
-            ImGui::SliderFloat("Damage multiplier %  (stat 0x0C)", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, "%.0f%%");
-            ImGui::SliderFloat("Attack speed %  (stat 0x0F)", &g_trainer.stat_aspd_pct, 0.0f, 1000.0f, "%.0f%%");
-            ImGui::SliderFloat("Crit chance %  (stat 0x12)", &g_trainer.stat_crit_pct, 0.0f, 100.0f, "%.0f%%");
-            ImGui::SliderFloat("Crit damage %  (stat 0x13)", &g_trainer.stat_critdmg_pct, 0.0f, 5000.0f, "%.0f%%");
-            ImGui::SliderFloat("Move speed %  (stat 0x19)", &g_trainer.stat_movespd_pct, 0.0f, 500.0f, "%.0f%%");
-            ImGui::SliderFloat("Lifesteal %  (stat 0x11)", &g_trainer.stat_lifesteal_pct, 0.0f, 1000.0f, "%.0f%%");
-            ImGui::SliderFloat("XP gain %  (stat 0x20)", &g_trainer.stat_xp_pct, 0.0f, 2000.0f, "%.0f%%");
-            ImGui::SliderFloat("Gold gain %  (stat 0x1F)", &g_trainer.stat_gold_pct, 0.0f, 2000.0f, "%.0f%%");
-            ImGui::SliderFloat("Projectiles  (stat 0x10, 0 = off)", &g_trainer.stat_proj, 0.0f, 30.0f, "%.0f");
+            const char* pf = g_trainer.stat_dmg_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("DamageMultiplier stat %  (0x0C)  [different from main-menu Damage boost]", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, pf);
+            pf = g_trainer.stat_aspd_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("Attack speed %  (0x0F)", &g_trainer.stat_aspd_pct, 0.0f, 1000.0f, pf);
+            pf = g_trainer.stat_crit_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("Crit chance %  (0x12)", &g_trainer.stat_crit_pct, 0.0f, 100.0f, pf);
+            pf = g_trainer.stat_critdmg_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("Crit damage %  (0x13)", &g_trainer.stat_critdmg_pct, 0.0f, 5000.0f, pf);
+            pf = g_trainer.stat_movespd_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("Move speed %  (0x19)", &g_trainer.stat_movespd_pct, 0.0f, 500.0f, pf);
+            pf = g_trainer.stat_lifesteal_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("Lifesteal %  (0x11)", &g_trainer.stat_lifesteal_pct, 0.0f, 1000.0f, pf);
+            pf = g_trainer.stat_xp_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("XP gain %  (0x20)", &g_trainer.stat_xp_pct, 0.0f, 2000.0f, pf);
+            pf = g_trainer.stat_gold_pct < 0.5f ? "natural" : "%.0f%%";
+            ImGui::SliderFloat("Gold gain %  (0x1F)", &g_trainer.stat_gold_pct, 0.0f, 2000.0f, pf);
+            pf = g_trainer.stat_proj < 0.5f ? "natural" : "%.0f";
+            ImGui::SliderFloat("Projectiles  (0x10)", &g_trainer.stat_proj, 0.0f, 30.0f, pf);
             if (ImGui::Button("Reset all stat sliders")) {
                 g_trainer.stat_dmg_pct = g_trainer.stat_aspd_pct = g_trainer.stat_crit_pct = 0.0f;
                 g_trainer.stat_critdmg_pct = g_trainer.stat_movespd_pct = g_trainer.stat_lifesteal_pct = 0.0f;
