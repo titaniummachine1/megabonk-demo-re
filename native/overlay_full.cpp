@@ -777,6 +777,7 @@ struct Trainer {
     bool  free_interactions = true; // all gold costs 0 (summons, microwaves, shrines, level-up banish/refresh/skip, chests); trader buys stay paid
     bool  auto_chests = true;     // auto-open affordable chests in range, best quality (corrupt>ghost>normal, free first) to worst
     bool  block_uploads = true;   // leaderboard upload kill-switch toggle (default ON = never submit; OFF = allow normal uploads, anti-snitch stays)
+    bool  spoofer = true;         // make uploaded data believable: natural Difficulty/Luck stats (sliders only affect gameplay consumers), clean Potato telemetry/flags
     float enemy_difficulty = 0.0f; // 0 = default/native difficulty (no modification); 1..600 = override EStat.Difficulty %
     float luck = 0.0f;            // 0 = default/native luck (no modification); 1..1000 = override EStat.Luck %
 
@@ -909,7 +910,7 @@ struct Trainer {
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
-        mix(&auto_chests, 1); mix(&block_uploads, 1);
+        mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1);
         return h;
     }
 
@@ -939,25 +940,26 @@ struct Trainer {
             else if (!strcmp(key, "free_interactions")) free_interactions = iv != 0;
             else if (!strcmp(key, "auto_chests")) auto_chests = iv != 0;
             else if (!strcmp(key, "block_uploads")) block_uploads = iv != 0;
+            else if (!strcmp(key, "spoofer")) spoofer = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d blocklb=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d blocklb=%d spoofer=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                  damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                 block_uploads ? 1 : 0);
+                 block_uploads ? 1 : 0, spoofer ? 1 : 0);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                block_uploads ? 1 : 0);
+                block_uploads ? 1 : 0, spoofer ? 1 : 0);
         fclose(f);
     }
 
@@ -2308,6 +2310,17 @@ struct Trainer {
         }
     }
 
+    // Spoofer: keep Potato.flags clear in live memory so the run never accumulates cheat flags.
+    void apply_spoofer() {
+        if (!spoofer || !potato_static) return;
+        if (!readable(potato_static + Off::POTATO_FLAGS, 4)) return;
+        int fl = rd<int>(potato_static + Off::POTATO_FLAGS);
+        if (fl != 0) {
+            int z = 0;
+            write_mem(potato_static + Off::POTATO_FLAGS, &z, 4);
+        }
+    }
+
     void sync_run_generation() {
         LONG gen = InterlockedCompareExchange(&g_run_generation, 0, 0);
         if (gen != last_run_gen) {
@@ -2361,6 +2374,7 @@ struct Trainer {
         apply_auto_magnet(auto_freebies);
         process_powerup_requests(di_self);
         apply_perma_stonks(now);
+        apply_spoofer();
         update_borgar_cache(di_self);
         auto_chest_scan(di_self, now);
     }
@@ -2440,7 +2454,7 @@ struct Trainer {
         if (dmg_steps_s < 0) dmg_steps_s = 0;
         if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | ediff %s luck %s freeuse %s spoof %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
@@ -2453,6 +2467,7 @@ struct Trainer {
                  ediff_status,
                  luck_status,
                  free_interactions ? "ON" : "off",
+                 spoofer ? "ON" : "off",
                  auto_chests_opened,
                  fb_status, (auto_magnet_patched && auto_freebies) ? "+magnet" : "",
                  shrine_charge ? "in-range x" : "off x", shrines_forced,
@@ -2526,6 +2541,8 @@ static void* (__fastcall* oChestGetInteractString)(void*, void*) = nullptr;
 static LPVOID g_changegold_target = nullptr;
 static void (__fastcall* oChangeGold)(void*, int, unsigned char) = nullptr;
 static volatile LONG g_free_price_ctx = 0;
+static LPVOID g_canshow_target = nullptr;
+static unsigned char (__fastcall* oCanShowScore)(void*, int, void*, void*, void*) = nullptr;
 static LPVOID g_microwaveinteract_target = nullptr;
 static bool (__fastcall* oMicrowaveInteract)(void*, void*) = nullptr;
 static LPVOID g_microwavegetprice_target = nullptr;
@@ -2615,18 +2632,19 @@ static void draw_menu() {
     ImGui::Checkbox("Skip unaffordable chests  (F8)", &g_trainer.skip_chests);
     ImGui::Checkbox("Free chests (price 0, 0 gold deducted on purchase)", &g_trainer.free_chests);
     ImGui::Checkbox("Free interactions (all gold costs 0: summons, microwaves, shrines, level-up; traders still paid)", &g_trainer.free_interactions);
+    ImGui::Checkbox("Spoofer (believable leaderboard data: natural Difficulty/Luck stats, clean telemetry + no Potato cheat flags)", &g_trainer.spoofer);
     ImGui::Checkbox("Auto-open affordable chests (best to worst: corrupt > ghost > normal, free first; same sorting as smart E)", &g_trainer.auto_chests);
     ImGui::SliderFloat("Enemy difficulty  (0 = default, 600% = ~700 enemies)", &g_trainer.enemy_difficulty, 0.0f, 600.0f, "%.0f%%");
     if (g_trainer.enemy_difficulty < 0.5f)
         ImGui::TextDisabled("  0 = game's own difficulty, no modification");
     else
-        ImGui::TextDisabled("  overrides EStat.Difficulty to %.0f%% (spawn rate/target count + enemy scaling); enemy cap up to %d",
+        ImGui::TextDisabled("  gameplay sees %.0f%% (spawn rate/target count + enemy scaling, cap up to %d); your real stat stays natural in stats/leaderboard",
                             g_trainer.enemy_difficulty, 400 + (int)(300.0f * g_trainer.enemy_difficulty / 600.0f + 0.5f));
     ImGui::SliderFloat("Luck  (0 = default, up to 1000%)", &g_trainer.luck, 0.0f, 1000.0f, "%.0f%%");
     if (g_trainer.luck < 0.5f)
         ImGui::TextDisabled("  0 = game's own luck, no modification");
     else
-        ImGui::TextDisabled("  overrides EStat.Luck to %.0f%%", g_trainer.luck);
+        ImGui::TextDisabled("  loot/chest rolls see %.0f%%; your real Luck stat stays natural in stats/leaderboard", g_trainer.luck);
     ImGui::Checkbox("Smart E priority: free first -> affordable paid best quality -> traders last", &g_trainer.smart_interact);
     ImGui::Checkbox("Auto-collect free things  (F9)", &g_trainer.auto_freebies);
     ImGui::TextDisabled("  pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests, burgers");
@@ -3008,13 +3026,98 @@ static void __fastcall hkChargeShrineAwake(void* self, void* method) {
 // 0 = default: pass straight through to the original game functions (no modification).
 // >0: override Difficulty stat % AND raise EnemyManager's concurrent enemy cap:
 // cap = 400 + 300 * pct/600 -> 600% = 700 enemies.
+// Difficulty / Luck sliders are CONSUMER-SCOPED: the real EStat values stay natural (so stats
+// panel and leaderboard upload see the game's own stacked value), while only the gameplay call
+// sites that consume Difficulty (spawn limits/interval/enemy scaling) or Luck (chest/loot rolls)
+// receive the slider value. Match the caller's return address (the game's `call PlayerStats::GetStat`
+// return address) against the whitelist of gameplay consumers. Leaderboards::UploadScore call
+// sites (0x3E3113 / 0x3E313F) are deliberately NOT in the lists.
+static bool spoof_ret_in(uintptr_t ret, const uint32_t* list, int n) {
+    for (int i = 0; i < n; i++) if (ret == list[i]) return true;
+    return false;
+}
+
 static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
-    if (g_trainer.enemy_difficulty > 0.5f && stat == Off::ESTAT_DIFFICULTY_ID)
-        return g_trainer.enemy_difficulty * 0.01f;
-    if (g_trainer.luck > 0.5f && stat == Off::ESTAT_LUCK_ID)
-        return g_trainer.luck * 0.01f;
+    if (g_ga) {
+        uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
+        if (stat == Off::ESTAT_DIFFICULTY_ID && g_trainer.enemy_difficulty > 0.5f) {
+            static const uint32_t kDiffRet[] = {
+                0x41B3BC, // EnemyStats::GetDamage
+                0x41B7F2, // EnemyStats::GetHp
+                0x41BA03, // EnemyStats::GetKnockbackResistance
+                0x41BD81, // EnemyStats::GetSpeed
+                0x46CD75, // BaseSummoner::GetMultiplier
+                0x46F81C, // CombatScaling::GetHpMultiplierAddition
+                0x46FE01, // CombatScaling::GetStageHpMultiplier
+                0x486437, // StageSummoner::GetNumTargetEnemies
+                0x4864C0, // StageSummoner::GetSummonInterval
+                0x4894FB, // SwarmSummoner::GetNumTargetEnemies
+            };
+            if (spoof_ret_in(ret, kDiffRet, 10)) return g_trainer.enemy_difficulty * 0.01f;
+        } else if (stat == Off::ESTAT_LUCK_ID && g_trainer.luck > 0.5f) {
+            static const uint32_t kLuckRet[] = {
+                0x4207BC, // InventoryUtility::GetRandomItemsMoai
+                0x420D70, // InventoryUtility::GetRandomItemsShadyGuy
+                0x4368F2, // EncounterUtility::GetRandomStatOffers
+                0x451980, // ChestUtility::OpenChestNoAnimation
+                0x54C455, // ChestWindowUi::OpenButton
+                0x55F9AF, // UpgradeButton::SetUpgrade
+                0x560E6C, // UpgradePicker::AutoSelectUpgrade
+            };
+            if (spoof_ret_in(ret, kLuckRet, 7)) return g_trainer.luck * 0.01f;
+        }
+    }
     if (!oGetStatNew) return 0.0f;
     return oGetStatNew(self, stat, a2);
+}
+
+// ---- Spoofer: leaderboard upload sanitizer ------------------------------------------------
+// Hook Leaderboards::CanShowScore(ctx, score, int[] details, out msg, extra). UploadScore fills
+// the details blob (incl. Potato flags/telemetry at 26..40 and the 15 player stats at 41..55)
+// and calls CanShowScore with that same array before queueing it. When the spoofer is ON we
+// clean the array in place: clear Potato.flags (details[40]) and clamp the damage/kills-per-minute
+// telemetry under 75% of the game's own Potato thresholds, so the run passes validation and the
+// uploaded telemetry stays plausible. Hash, score, kills and XP fields are left untouched.
+static void spoof_sanitize_details(int* d) {
+    if (!d) return;
+    d[40] = 0; // Potato.flags
+    uintptr_t ps = g_trainer.potato_static;
+    if (ps && readable(ps + 0x50, 4)) {
+        float caps[4] = {
+            rd<float>(ps + Off::POTATO_DMG_MIN1_MAX), rd<float>(ps + Off::POTATO_DMG_MIN2_MAX),
+            rd<float>(ps + Off::POTATO_DMG_MIN5_MAX), rd<float>(ps + Off::POTATO_DMG_MIN10_MAX) };
+        for (int i = 0; i < 4; i++) {
+            int v = d[26 + i];
+            if (v < 0) { d[26 + i] = 0; continue; }
+            if (caps[i] > 0.0f) {
+                int lim = (int)(caps[i] * 0.75f);
+                if (v > lim) d[26 + i] = lim;
+            }
+        }
+        int km[4] = {
+            rd<int>(ps + Off::POTATO_MAXKILLS1), rd<int>(ps + Off::POTATO_MAXKILLS2),
+            rd<int>(ps + Off::POTATO_MAXKILLS5), rd<int>(ps + Off::POTATO_MAXKILLS10) };
+        for (int i = 0; i < 4; i++) {
+            int v = d[30 + i];
+            if (v < 0) { d[30 + i] = 0; continue; }
+            if (km[i] > 0) {
+                int lim = (int)(km[i] * 0.75);
+                if (v > lim) d[30 + i] = lim;
+            }
+        }
+    }
+    if (d[41] < 0) d[41] = 0; // Difficulty * 100 (natural thanks to consumer-scoped GetStat)
+    if (d[42] < 0) d[42] = 0; // Luck * 100
+}
+
+static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* details, void* outmsg, void* extra) {
+    if (g_trainer.spoofer && details && readable((uintptr_t)details + 0x18, 4)) {
+        int len = rd<int>((uintptr_t)details + 0x18);
+        uintptr_t data = (uintptr_t)details + 0x20;
+        if (len >= 56 && readable(data, 56 * 4)) spoof_sanitize_details((int*)data);
+    }
+    if (!oCanShowScore) return 0;
+    return oCanShowScore(ctx, score, details, outmsg, extra);
 }
 
 static int __fastcall hkEnemyGetNumMaxEnemies(void* self, void* a2) {
@@ -3145,6 +3248,7 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_microwaveinteract_target) MH_DisableHook(g_microwaveinteract_target);
     if (g_microwavegetprice_target) MH_DisableHook(g_microwavegetprice_target);
     if (g_microwaveinteractstr_target) MH_DisableHook(g_microwaveinteractstr_target);
+    if (g_canshow_target) MH_DisableHook(g_canshow_target);
     if (g_veh_handle) { RemoveVectoredExceptionHandler(g_veh_handle); g_veh_handle = nullptr; }
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
@@ -3245,13 +3349,15 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s19 = MH_CreateHook(g_microwavegetprice_target, (LPVOID)&hkMicrowaveGetPrice, (LPVOID*)&oMicrowaveGetPrice);
     g_microwaveinteractstr_target = (LPVOID)(g_ga + Off::MICROWAVE_GETINTERACTSTRING_RVA);
     MH_STATUS s20 = MH_CreateHook(g_microwaveinteractstr_target, (LPVOID)&hkMicrowaveGetInteractString, (LPVOID*)&oMicrowaveGetInteractString);
+    g_canshow_target = (LPVOID)(g_ga + Off::LB_CANSHOWSCORE_RVA);
+    MH_STATUS s21 = MH_CreateHook(g_canshow_target, (LPVOID)&hkCanShowScore, (LPVOID*)&oCanShowScore);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d enable=%d guard=%d",
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d enable=%d guard=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
-             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s4, g_guard_ok ? 1 : 0);
+             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s4, g_guard_ok ? 1 : 0);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
-        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s4 != MH_OK) {
+        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();

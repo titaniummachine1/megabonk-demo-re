@@ -217,6 +217,16 @@ constexpr uintptr_t CHEST_GETPRICE_RVA               = 0x452F50; // int Interact
 constexpr uintptr_t CHEST_GETINTERACTSTRING_RVA      = 0x452E20; // string InteractableChest::GetInteractString(this)
 constexpr uintptr_t INV_CHANGEGOLD_RVA               = 0x4DFF90; // void PlayerInventory::ChangeGold(this, int delta, bool)
 constexpr uintptr_t CHEST_GOLD_DEDUCT_RET_RVA        = 0x4536C9; // return addr after ChangeGold call in OnChestWindowClose
+// Spoofer: leaderboard score validation hook + Potato telemetry thresholds (static fields)
+constexpr uintptr_t LB_CANSHOWSCORE_RVA               = 0x3E1A90; // Leaderboards::CanShowScore(ctx, score, int[] details, out msg, extra)
+constexpr uintptr_t POTATO_DMG_MIN1_MAX               = 0x20;   // float dmgMin1Max (Potato static)
+constexpr uintptr_t POTATO_DMG_MIN2_MAX               = 0x24;
+constexpr uintptr_t POTATO_DMG_MIN5_MAX               = 0x28;
+constexpr uintptr_t POTATO_DMG_MIN10_MAX              = 0x2C;
+constexpr uintptr_t POTATO_MAXKILLS1                  = 0x40;   // int maxKillsMinute1
+constexpr uintptr_t POTATO_MAXKILLS2                  = 0x44;
+constexpr uintptr_t POTATO_MAXKILLS5                  = 0x48;
+constexpr uintptr_t POTATO_MAXKILLS10                 = 0x4C;
 constexpr uintptr_t TRADER_BUY_RET_RVA               = 0x55F34A; // return addr after ChangeGold call in UpgradeButton::SelectUpgrade (paid shop/trader buys stay paid)
 constexpr uintptr_t MICROWAVE_INTERACT_RVA           = 0x4CC180; // bool InteractableMicrowave::Interact(this)
 constexpr uintptr_t MICROWAVE_GETINTERACTSTRING_RVA  = 0x4CBF10; // string InteractableMicrowave::GetInteractString(this)
