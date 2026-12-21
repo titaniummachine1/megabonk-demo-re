@@ -1,5 +1,9 @@
 ﻿# Megabonk Demo â€” Reverse Engineering Notes & IL2CPP Offsets
 
+> Offline RUNE Steam-emulator copy details (downloaded v1.0.69 copy, emulator is RUNE not
+> Goldberg, same GameAssembly hash as the real game) live on the **rune** branch. Main/latest
+> target the real Steam game; demo targets Megabonk Demo.
+
 > Branch layout: **main** always carries the newest trainer for the latest game build
 > (Megabonk v1.0.69, native overlay native/overlay_full.cpp; latest is kept in sync with main).
 > The old Megabonk Demo v0.6.1b trainer lives on the separate demo branch. See BRANCHES.md.

@@ -207,3 +207,22 @@ python native\inject.py native\megabonk_overlay_full.dll            # attach to 
 | `SteamLeaderboardsManagerNew::IsCheater` | `0x528d30` |
 | `Sus::CheckMods` | `0x3f13a0` |
 | `Sus::Check` | `0x3f1b40` |
+
+## Offline RUNE Steam-emulator copy (this branch)
+
+This branch documents the downloaded offline copy of Megabonk v1.0.69 that was used for
+testing (not the real Steam install):
+
+- The emulator is **RUNE**, not Goldberg: `Megabonk_Data/Plugins/x86_64/steam_api64.dll`
+  (SHA-256 `5413F30F7871145351DC2BEC908174DBC6E740E9B7E99290982B498C58A12728`) is paired with
+  `steam_api64.rne` and `steam_emu.ini` (`AppId=3405340`, `UserName=RUNE`).
+- `GameAssembly.dll` is byte-identical to the real v1.0.69 build
+  (`4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e`), so every offset, RVA,
+  hook and the native overlay (`native/overlay_full.cpp`) are the same as on `main`; no
+  separate compatibility build is needed.
+- Only the Steam API DLL differs: the safety guard's native steam_api64 export backstop
+  detects the packed RUNE DLL prologue and leaves it untouched ("packed/offline steam emulator
+  (not patched, already offline)"); the 4 GameAssembly upload gates + Sus anti-snitch behave
+  exactly as on `main`.
+- Main: real Steam game. `latest`: kept in sync with main. `rune` (this branch): offline RUNE
+  copy notes. `demo`: Megabonk Demo v0.6.1b.
