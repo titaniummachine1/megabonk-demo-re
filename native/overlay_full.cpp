@@ -2917,6 +2917,8 @@ static void __fastcall hkTryInteract(void* self, void* method) {
 //    damage reduction factor (1 - [enemy+0xd8] unless container flags &5==5), mirroring
 //    Enemy::Damage's own post-entry multipliers.
 //  - steps == 0: normal hits are left unchanged.
+static void spoof_clear_flags_fast();
+
 static void __fastcall hkEnemyDamage(void* self, void* container, void* method) {
     float steps_f = g_trainer.damage_mult;
     bool wrote = false;
@@ -3002,6 +3004,7 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
                             g_trainer.dmg_split_hits++;
                         }
                         *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
+                        spoof_clear_flags_fast();
                         if (g_trainer.dmg_split_log_budget > 0) {
                             g_trainer.dmg_split_log_budget--;
                             log_line("spoofer: split hit into %d believable hits (orig=%.1f needed x%.2f)", done_hits, orig, desired / orig);
@@ -3018,6 +3021,7 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
     }
     if (oEnemyDamage) oEnemyDamage(self, container, method);
     if (wrote) *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
+    spoof_clear_flags_fast();
 }
 
 // Bunnyhop: while Space is held and the player is grounded, force PlayerMovement's jump-pressed
@@ -3321,6 +3325,31 @@ static void spoof_log_capture(int score, int* d, int canshow) {
              d[41], d[42], d[43], d[44], d[45], d[46], d[47], d[48], d[49], d[50], d[51], d[52], d[53], d[54], d[55]);
 }
 
+static bool spoof_verify_hash(int score, int* d) {
+    if (!g_ga) return true;
+    typedef void* (__fastcall* GenHashFn)(int, void*);
+    void* arr = ((GenHashFn)(g_ga + Off::LB_GEN_SCORE_HASH_RVA))(score, nullptr);
+    if (!arr || !readable((uintptr_t)arr + 0x18, 4)) return true; // cannot verify: rely on game validator
+    int len = rd<int>((uintptr_t)arr + 0x18);
+    uintptr_t data = (uintptr_t)arr + 0x20;
+    if (len < 8 || !readable(data, 8 * 4)) return true;
+    for (int i = 0; i < 8; i++) {
+        int expected = rd<int>(data + (uintptr_t)i * 4);
+        if (expected != d[12 + i]) return false;
+    }
+    return true;
+}
+
+static void spoof_clear_flags_fast() {
+    if (!g_trainer.spoofer || !g_trainer.potato_static) return;
+    if (!readable(g_trainer.potato_static + Off::POTATO_FLAGS, 4)) return;
+    int fl = rd<int>(g_trainer.potato_static + Off::POTATO_FLAGS);
+    if (fl != 0) {
+        int z = 0;
+        write_mem(g_trainer.potato_static + Off::POTATO_FLAGS, &z, 4);
+    }
+}
+
 static void read_il2cpp_string_ascii(void* s, char* out, size_t maxn) {
     out[0] = 0;
     if (!s) return;
@@ -3373,6 +3402,7 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
                 if (dp[i] < 0 || dp[i] > 100000000) { ok = false; why = 7; }   // absurd stat
             for (int i = 26; i <= 33 && ok; i++)
                 if (dp[i] < 0) { ok = false; why = 8; }
+            if (ok && !spoof_verify_hash(score, dp)) { ok = false; why = 9; } // score hash self-check
         }
         if (g_upload_capture_budget > 0 && dp) {
             g_upload_capture_budget--;

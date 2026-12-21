@@ -220,6 +220,7 @@ constexpr uintptr_t CHEST_GOLD_DEDUCT_RET_RVA        = 0x4536C9; // return addr 
 // Spoofer: leaderboard score validation hook + Potato telemetry thresholds (static fields)
 constexpr uintptr_t LB_CANSHOWSCORE_RVA               = 0x3E1A90; // Leaderboards::CanShowScore(ctx, score, int[] details, out msg, extra)
 constexpr uintptr_t LB_XP_RATE_SLOT_RVA               = 0x2F6DB08; // metadata slot -> class with static float XP rate used by CanShowScore
+constexpr uintptr_t LB_GEN_SCORE_HASH_RVA              = 0x3E2030; // int[] Leaderboards::GenerateScoreHash(int score)
 constexpr uintptr_t POTATO_DMG_MIN1_MAX               = 0x20;   // float dmgMin1Max (Potato static)
 constexpr uintptr_t POTATO_DMG_MIN2_MAX               = 0x24;
 constexpr uintptr_t POTATO_DMG_MIN5_MAX               = 0x28;
