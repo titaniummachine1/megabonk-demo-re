@@ -10,6 +10,13 @@ not know (see `megabonk_profiles.py`).
 | `main`  | Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | **newest full trainer** (native/overlay_full.cpp); `main` always carries the latest trainer for the latest game build |
 | `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | kept in sync with `main` |
 | `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | demo-only trainer/overlay for the old demo build (separate branch) |
+| `rune`  | Megabonk v1.0.69 (build 21750826) - offline RUNE Steam-emulator copy | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` (same GameAssembly) | same trainer/overlay as `main`; docs for the downloaded offline copy (RUNE steam emulator, not Goldberg) |
+
+Branch targets: `main`/`latest` target the real Steam Megabonk v1.0.69 game; `rune` targets the
+downloaded offline copy of the same v1.0.69 build (RUNE Steam emulator: `steam_api64.dll` +
+`steam_api64.rne` + `steam_emu.ini`, AppId 3405340). The `GameAssembly.dll` SHA-256 is identical,
+so the same overlay binary/offsets work on both; only the Steam layer differs (the guard leaves
+the offline emulator export untouched and the upload gates still apply).
 
 The newest trainer (full v1.0.69 native ImGui overlay) lives on **`main`** (and `latest`, kept in
 sync): god mode, movement speed, interaction range, pickup radius hook, chest filter, auto-collect
