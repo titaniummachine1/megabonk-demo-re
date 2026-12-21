@@ -969,6 +969,9 @@ struct Trainer {
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&enemy_difficulty, 4); mix(&free_interactions, 1); mix(&luck, 4);
         mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1);
+        mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
+        mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
+        mix(&stat_proj, 4);
         return h;
     }
 
@@ -1001,6 +1004,15 @@ struct Trainer {
             else if (!strcmp(key, "spoofer")) spoofer = iv != 0;
             else if (!strcmp(key, "enemy_difficulty")) enemy_difficulty = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) luck = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_dmg_pct")) stat_dmg_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_aspd_pct")) stat_aspd_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_crit_pct")) stat_crit_pct = fminf(100.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_critdmg_pct")) stat_critdmg_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_movespd_pct")) stat_movespd_pct = fminf(500.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_lifesteal_pct")) stat_lifesteal_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_xp_pct")) stat_xp_pct = fminf(2000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_gold_pct")) stat_gold_pct = fminf(2000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_proj")) stat_proj = fminf(30.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
         log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d ediff=%.0f luck=%.0f freeuse=%d autochest=%d blocklb=%d spoofer=%d",
@@ -1008,16 +1020,21 @@ struct Trainer {
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                  damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                  block_uploads ? 1 : 0, spoofer ? 1 : 0);
+        log_line("settings stats loaded: dmg=%.0f aspd=%.0f crit=%.0f critdmg=%.0f move=%.0f ls=%.0f xp=%.0f gold=%.0f proj=%.0f (0=natural)",
+                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
+                 stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj);
     }
 
     void save_settings() {
         FILE* f = fopen(SETTINGS_PATH, "w");
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nenemy_difficulty=%.1f\nluck=%.1f\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, enemy_difficulty, luck, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                block_uploads ? 1 : 0, spoofer ? 1 : 0);
+                block_uploads ? 1 : 0, spoofer ? 1 : 0,
+                stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
+                stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj);
         fclose(f);
     }
 
@@ -3346,6 +3363,10 @@ static void __fastcall hkTryInteract(void* self, void* method) {
 static void spoof_clear_flags_fast();
 
 static void __fastcall hkEnemyDamage(void* self, void* container, void* method) {
+    if (!g_ga || !g_guard_ok || InterlockedCompareExchange(&g_unload_requested, 0, 0) || g_render_done) {
+        if (oEnemyDamage) oEnemyDamage(self, container, method);
+        return;
+    }
     float steps_f = g_trainer.damage_mult;
     bool wrote = false;
     float orig = 0.0f;
@@ -3521,7 +3542,7 @@ static void __fastcall hkBorgarUpdate(void* self, void* method) {
 // mid-run overlay injection.
 static void __fastcall hkOpenChestAwake(void* self, void* method) {
     if (oOpenChestAwake) oOpenChestAwake(self, method);
-    if (self && g_ga && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+    if (self && g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
         AcquireSRWLockExclusive(&g_oc_lock);
         merge_cand(g_oc_cands, g_oc_cand_count, 64, g_oc_rr, (uintptr_t)self);
         ReleaseSRWLockExclusive(&g_oc_lock);
@@ -3530,7 +3551,7 @@ static void __fastcall hkOpenChestAwake(void* self, void* method) {
 
 static void __fastcall hkChargeShrineAwake(void* self, void* method) {
     if (oChargeShrineAwake) oChargeShrineAwake(self, method);
-    if (self && g_ga && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
+    if (self && g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
         AcquireSRWLockExclusive(&g_oc_lock);
         merge_cand(g_cs_cands, g_cs_cand_count, 128, g_cs_rr, (uintptr_t)self);
         ReleaseSRWLockExclusive(&g_oc_lock);
@@ -3555,25 +3576,27 @@ static bool spoof_ret_in(uintptr_t ret, const uint32_t* list, int n) {
 }
 
 static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
-    if (g_ga) {
+    if (g_ga && g_guard_ok) {
         uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
         // UploadScore's 15 stat reads must always see natural values (never slider overrides).
         static const uint32_t kUploadRets[15] = {
             0x3E3113, 0x3E313F, 0x3E3163, 0x3E3187, 0x3E31A8, 0x3E31C8, 0x3E31EC, 0x3E3210,
-            0x3E3234, 0x3E3258, 0x3E327C, 0x3E32A0, 0x3E32C4, 0x3E32E8, 0x3E3308 };
+            0x3E3234, 0x3E3258, 0x3E327C, 0x3E32A0, 0x3E32C4, 0x3E32E4, 0x3E3308 };
         bool upload_stat_read = spoof_ret_in(ret, kUploadRets, 15);
         if (!upload_stat_read && !InterlockedCompareExchange(&g_spoof_natural_stat_ctx, 0, 0)) {
             float ov = 0.0f; int hit = 0;
             switch (stat) {
-                case 0x0C: if (g_trainer.stat_dmg_pct > 0.5f) { ov = g_trainer.stat_dmg_pct * 0.01f; hit = 1; } break;
-                case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = g_trainer.stat_aspd_pct * 0.01f; hit = 1; } break;
-                case 0x12: if (g_trainer.stat_crit_pct > 0.5f) { ov = g_trainer.stat_crit_pct * 0.01f; hit = 1; } break;
-                case 0x13: if (g_trainer.stat_critdmg_pct > 0.5f) { ov = g_trainer.stat_critdmg_pct * 0.01f; hit = 1; } break;
-                case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = g_trainer.stat_movespd_pct * 0.01f; hit = 1; } break;
-                case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = g_trainer.stat_lifesteal_pct * 0.01f; hit = 1; } break;
-                case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = g_trainer.stat_xp_pct * 0.01f; hit = 1; } break;
-                case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = g_trainer.stat_gold_pct * 0.01f; hit = 1; } break;
-                case 0x10: if (g_trainer.stat_proj > 0.5f) { ov = g_trainer.stat_proj; hit = 1; } break;
+                // Round to whole percent / integer projectile count so runtime matches the
+                // "%.0f%%"/"%.0f" UI labels and the game's own stat-0x10 integer rounding.
+                case 0x0C: if (g_trainer.stat_dmg_pct > 0.5f) { ov = roundf(g_trainer.stat_dmg_pct) * 0.01f; hit = 1; } break;
+                case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = roundf(g_trainer.stat_aspd_pct) * 0.01f; hit = 1; } break;
+                case 0x12: if (g_trainer.stat_crit_pct > 0.5f) { ov = roundf(g_trainer.stat_crit_pct) * 0.01f; hit = 1; } break;
+                case 0x13: if (g_trainer.stat_critdmg_pct > 0.5f) { ov = roundf(g_trainer.stat_critdmg_pct) * 0.01f; hit = 1; } break;
+                case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = roundf(g_trainer.stat_movespd_pct) * 0.01f; hit = 1; } break;
+                case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = roundf(g_trainer.stat_lifesteal_pct) * 0.01f; hit = 1; } break;
+                case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = roundf(g_trainer.stat_xp_pct) * 0.01f; hit = 1; } break;
+                case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = roundf(g_trainer.stat_gold_pct) * 0.01f; hit = 1; } break;
+                case 0x10: if (g_trainer.stat_proj > 0.5f) { ov = (float)lroundf(g_trainer.stat_proj); hit = 1; } break;
                 default: break;
             }
             if (hit) return ov;
@@ -3822,6 +3845,12 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
         uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
         from_upload = (ret == 0x3E34BC); // UploadScore's call site
     }
+    // Guard failed => cheats disabled (no spoofer/sanitizer on other CanShowScore callers).
+    // Our own upload stays fail-closed while the upload kill-switch setting is ON.
+    if (!g_ga || !g_guard_ok) {
+        if (from_upload && InterlockedCompareExchange(&g_block_uploads, 0, 0) != 0) return 0;
+        return oCanShowScore ? oCanShowScore(ctx, score, details, outmsg, extra) : 0;
+    }
     int len = 0;
     int* dp = nullptr;
     if (details && readable((uintptr_t)details + 0x18, 4)) {
@@ -3829,7 +3858,11 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
         uintptr_t data = (uintptr_t)details + 0x20;
         if (len >= 56 && readable(data, 56 * 4)) dp = (int*)data;
     }
-    if (g_trainer.spoofer && dp) spoof_sanitize_details(dp, from_upload);
+    // Sanitize only our own UploadScore submission. Other CanShowScore callers
+    // (LeaderboardUtility::GetEntriesKills, SteamLeaderboardNew::OnDownloadResultsGlobal,
+    // LeaderboardUiNew::Refresh) validate downloaded/global entries; mutating their detail
+    // arrays would alter/clean OTHER players' entries in our local view.
+    if (g_trainer.spoofer && dp && from_upload) spoof_sanitize_details(dp, true);
     unsigned char r = oCanShowScore ? oCanShowScore(ctx, score, details, outmsg, extra) : 0;
     if (from_upload) {
         char msg[160] = "";
@@ -3871,6 +3904,7 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
 
 static int __fastcall hkEnemyGetNumMaxEnemies(void* self, void* a2) {
     int orig = oGetNumMaxEnemies ? oGetNumMaxEnemies(self, a2) : 400;
+    if (!g_ga || !g_guard_ok || !g_trainer.enemy_difficulty) return orig;
     if (g_trainer.enemy_difficulty > 0.5f) {
         float pct = g_trainer.enemy_difficulty;
         if (pct > 600.0f) pct = 600.0f;
@@ -3888,7 +3922,7 @@ static int __fastcall hkEnemyGetNumMaxEnemies(void* self, void* a2) {
 // deduction in InteractableChest::OnChestWindowClose (ChangeGold return address check)
 // is neutralised separately.
 static bool free_prices_on() {
-    return g_trainer.free_chests || g_trainer.free_interactions;
+    return g_guard_ok && (g_trainer.free_chests || g_trainer.free_interactions);
 }
 
 static int __fastcall hkGetChestPrice(void* mi) {
@@ -3927,7 +3961,7 @@ static void* __fastcall hkChestGetInteractString(void* self, void* method) {
 }
 
 static void __fastcall hkChangeGold(void* self, int delta, unsigned char a3) {
-    if (delta < 0 && g_ga) {
+    if (g_guard_ok && delta < 0 && g_ga) {
         uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
         if (ret == Off::TRADER_BUY_RET_RVA) {
             // Trader / paid shop buys (UpgradeButton::SelectUpgrade): keep charging gold.
@@ -3945,7 +3979,7 @@ static void __fastcall hkChangeGold(void* self, int delta, unsigned char a3) {
 // Free interactions for microwaves: let the gold affordability check see price 0 and report
 // price 0 in prompts/menus (cooking cost deduction is neutralised in hkChangeGold).
 static bool __fastcall hkMicrowaveInteract(void* self, void* method) {
-    if (g_trainer.free_interactions) {
+    if (g_guard_ok && g_trainer.free_interactions) {
         InterlockedExchange(&g_free_price_ctx, 1);
         bool r = oMicrowaveInteract ? oMicrowaveInteract(self, method) : false;
         InterlockedExchange(&g_free_price_ctx, 0);
@@ -3955,7 +3989,7 @@ static bool __fastcall hkMicrowaveInteract(void* self, void* method) {
 }
 
 static float __fastcall hkMicrowaveGetPrice(void* a0, void* a1) {
-    if (g_trainer.free_interactions) {
+    if (g_guard_ok && g_trainer.free_interactions) {
         InterlockedExchange(&g_free_price_ctx, 1);
         float r = oMicrowaveGetPrice ? oMicrowaveGetPrice(a0, a1) : 0.0f;
         InterlockedExchange(&g_free_price_ctx, 0);
@@ -3966,7 +4000,7 @@ static float __fastcall hkMicrowaveGetPrice(void* a0, void* a1) {
 }
 
 static void* __fastcall hkMicrowaveGetInteractString(void* self, void* method) {
-    if (g_trainer.free_interactions) {
+    if (g_guard_ok && g_trainer.free_interactions) {
         InterlockedExchange(&g_free_price_ctx, 1);
         void* r = oMicrowaveGetInteractString ? oMicrowaveGetInteractString(self, method) : nullptr;
         InterlockedExchange(&g_free_price_ctx, 0);
