@@ -2320,12 +2320,9 @@ struct Trainer {
             int z = 0;
             write_mem(potato_static + Off::POTATO_FLAGS, &z, 4);
         }
-        static uint64_t last_ops = 0;
-        uint64_t now = GetTickCount64();
-        if (now - last_ops < 250) return;
-        last_ops = now;
-        // Live counter shaping: keep Potato damage / kills-per-minute buckets under 90% of the
-        // game's own thresholds so the validator never sets Damage / KillsPerMinute flags during play.
+        // Live counter shaping (every main tick): keep Potato damage / kills-per-minute buckets
+        // under 90% of the game's own thresholds so the validator never sets Damage /
+        // KillsPerMinute flags during play.
         {
             float dcaps[4] = {
                 rd<float>(potato_static + Off::POTATO_DMG_MIN1_MAX), rd<float>(potato_static + Off::POTATO_DMG_MIN2_MAX),
@@ -3168,6 +3165,16 @@ static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
 // uploaded telemetry stays plausible. Hash, score, kills and XP fields are left untouched.
 static int g_spoof_log_budget = 20;
 
+static uint32_t spoof_rand_u32() {
+    static uint32_t st = 0;
+    if (!st) st = (uint32_t)GetTickCount64() ^ 0x9E3779B9u;
+    st ^= st << 13; st ^= st >> 17; st ^= st << 5;
+    return st;
+}
+static float spoof_rand_range(float lo, float hi) {
+    return lo + (hi - lo) * (float)(spoof_rand_u32() & 0xFFFFFFu) / 16777215.0f;
+}
+
 static void spoof_sanitize_details(int* d, bool from_upload) {
     if (!d) return;
     const int orig_sec = d[2], orig_flags = d[40], orig_xp = d[8];
@@ -3192,7 +3199,10 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
         long long need6 = (long long)(d[6] - 420) * 60;
         if (need6 > need_sec) need_sec = need6;
     }
-    if (need_sec > 0) need_sec += need_sec * 15 / 100; // +15% margin above the exact bound
+    if (need_sec > 0) {
+        int pct = 15 + (int)(spoof_rand_u32() % 26u); // random 15..40% margin above the exact bound
+        need_sec += need_sec * pct / 100;
+    }
     if (d[2] < 1) d[2] = 1;
     if (need_sec > d[2]) d[2] = (int)(need_sec > 2000000000LL ? 2000000000LL : need_sec);
     if (d[2] > 2000000000) d[2] = 2000000000;
@@ -3229,7 +3239,7 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
             int v = d[26 + i];
             if (v < 0) { d[26 + i] = 0; continue; }
             if (caps[i] > 0.0f) {
-                int lim = (int)(caps[i] * 0.75f);
+                int lim = (int)(caps[i] * spoof_rand_range(0.72f, 0.88f));
                 if (v > lim) d[26 + i] = lim;
             }
         }
@@ -3247,14 +3257,15 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
             if (v < 0) v = 0;
             if (v > kills) v = kills;
             if (km[i] > 0) {
-                int lim = (int)((long long)km[i] * 9 / 10); // stay under 90% of threshold
+                int lim = (int)((double)km[i] * spoof_rand_range(0.86f, 0.95f)); // random margin under threshold
                 if (v > lim) v = lim;
             }
-            // smooth cumulative curve: kills * time_fraction * 0.92 (looks like steady farming,
+            // smooth cumulative curve with light per-run randomness (looks like organic farming,
             // never pinned at exact threshold caps)
+            double curve = spoof_rand_range(0.86f, 0.97f);
             double frac = ((double)kMinMark[i] * 60.0) / secs;
             if (frac > 1.0) frac = 1.0;
-            int target = (int)((double)kills * frac * 0.92 + 0.5);
+            int target = (int)((double)kills * frac * curve + 0.5);
             if (v > target) v = target;
             if (v < prev) v = prev;
             d[30 + i] = v;
