@@ -938,6 +938,17 @@ struct Trainer {
     struct FavEntry { int kind; int id; char name[96]; };
     std::vector<FavEntry> favorites;
     char fav_search[64] = "";
+    // Stats tab sliders: 0 = off (natural game value); percent/100 override fed into GetStat
+    // locally for gameplay. Spoofed uploads always keep natural stats.
+    float stat_dmg_pct = 0.0f;      // 0x0C DamageMultiplier
+    float stat_aspd_pct = 0.0f;     // 0x0F AttackSpeed
+    float stat_crit_pct = 0.0f;     // 0x12 CritChance (0..100%)
+    float stat_critdmg_pct = 0.0f;  // 0x13 CritDamage
+    float stat_movespd_pct = 0.0f;  // 0x19 MoveSpeedMultiplier
+    float stat_lifesteal_pct = 0.0f;// 0x11 Lifesteal
+    float stat_xp_pct = 0.0f;       // 0x20 XpIncreaseMultiplier
+    float stat_gold_pct = 0.0f;     // 0x1F GoldIncreaseMultiplier
+    float stat_proj = 0.0f;         // 0x10 Projectiles (0 = off, 1..30 override count)
     uintptr_t spawn_lists_sig = 0;
     bool spawn_lists_built = false;
 
@@ -2987,6 +2998,26 @@ static void draw_spawn_menu() {
             }
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Stats")) {
+            ImGui::TextDisabled("Local stat modifiers (0 = off -> natural game stat).");
+            ImGui::TextDisabled("Spoofed leaderboard uploads always use the natural stats (never these sliders).");
+            ImGui::Separator();
+            ImGui::SliderFloat("Damage multiplier %  (stat 0x0C)", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, "%.0f%%");
+            ImGui::SliderFloat("Attack speed %  (stat 0x0F)", &g_trainer.stat_aspd_pct, 0.0f, 1000.0f, "%.0f%%");
+            ImGui::SliderFloat("Crit chance %  (stat 0x12)", &g_trainer.stat_crit_pct, 0.0f, 100.0f, "%.0f%%");
+            ImGui::SliderFloat("Crit damage %  (stat 0x13)", &g_trainer.stat_critdmg_pct, 0.0f, 5000.0f, "%.0f%%");
+            ImGui::SliderFloat("Move speed %  (stat 0x19)", &g_trainer.stat_movespd_pct, 0.0f, 500.0f, "%.0f%%");
+            ImGui::SliderFloat("Lifesteal %  (stat 0x11)", &g_trainer.stat_lifesteal_pct, 0.0f, 1000.0f, "%.0f%%");
+            ImGui::SliderFloat("XP gain %  (stat 0x20)", &g_trainer.stat_xp_pct, 0.0f, 2000.0f, "%.0f%%");
+            ImGui::SliderFloat("Gold gain %  (stat 0x1F)", &g_trainer.stat_gold_pct, 0.0f, 2000.0f, "%.0f%%");
+            ImGui::SliderFloat("Projectiles  (stat 0x10, 0 = off)", &g_trainer.stat_proj, 0.0f, 30.0f, "%.0f");
+            if (ImGui::Button("Reset all stat sliders")) {
+                g_trainer.stat_dmg_pct = g_trainer.stat_aspd_pct = g_trainer.stat_crit_pct = 0.0f;
+                g_trainer.stat_critdmg_pct = g_trainer.stat_movespd_pct = g_trainer.stat_lifesteal_pct = 0.0f;
+                g_trainer.stat_xp_pct = g_trainer.stat_gold_pct = g_trainer.stat_proj = 0.0f;
+            }
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Favorites")) {
             ImGui::InputTextWithHint("##fav_search", "Fuzzy search favorites...", g_trainer.fav_search, sizeof(g_trainer.fav_search));
             static const char* kKindNames[5] = { "Item", "Weapon", "Tome", "Powerup", "Enemy" };
@@ -3504,6 +3535,8 @@ static void __fastcall hkChargeShrineAwake(void* self, void* method) {
 // receive the slider value. Match the caller's return address (the game's `call PlayerStats::GetStat`
 // return address) against the whitelist of gameplay consumers. Leaderboards::UploadScore call
 // sites (0x3E3113 / 0x3E313F) are deliberately NOT in the lists.
+static volatile LONG g_spoof_natural_stat_ctx = 0; // when set: GetStat returns natural values (upload/spoofer)
+
 static bool spoof_ret_in(uintptr_t ret, const uint32_t* list, int n) {
     for (int i = 0; i < n; i++) if (ret == list[i]) return true;
     return false;
@@ -3512,6 +3545,27 @@ static bool spoof_ret_in(uintptr_t ret, const uint32_t* list, int n) {
 static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
     if (g_ga) {
         uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
+        // UploadScore's 15 stat reads must always see natural values (never slider overrides).
+        static const uint32_t kUploadRets[15] = {
+            0x3E3113, 0x3E313F, 0x3E3163, 0x3E3187, 0x3E31A8, 0x3E31C8, 0x3E31EC, 0x3E3210,
+            0x3E3234, 0x3E3258, 0x3E327C, 0x3E32A0, 0x3E32C4, 0x3E32E8, 0x3E3308 };
+        bool upload_stat_read = spoof_ret_in(ret, kUploadRets, 15);
+        if (!upload_stat_read && !InterlockedCompareExchange(&g_spoof_natural_stat_ctx, 0, 0)) {
+            float ov = 0.0f; int hit = 0;
+            switch (stat) {
+                case 0x0C: if (g_trainer.stat_dmg_pct > 0.5f) { ov = g_trainer.stat_dmg_pct * 0.01f; hit = 1; } break;
+                case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = g_trainer.stat_aspd_pct * 0.01f; hit = 1; } break;
+                case 0x12: if (g_trainer.stat_crit_pct > 0.5f) { ov = g_trainer.stat_crit_pct * 0.01f; hit = 1; } break;
+                case 0x13: if (g_trainer.stat_critdmg_pct > 0.5f) { ov = g_trainer.stat_critdmg_pct * 0.01f; hit = 1; } break;
+                case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = g_trainer.stat_movespd_pct * 0.01f; hit = 1; } break;
+                case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = g_trainer.stat_lifesteal_pct * 0.01f; hit = 1; } break;
+                case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = g_trainer.stat_xp_pct * 0.01f; hit = 1; } break;
+                case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = g_trainer.stat_gold_pct * 0.01f; hit = 1; } break;
+                case 0x10: if (g_trainer.stat_proj > 0.5f) { ov = g_trainer.stat_proj; hit = 1; } break;
+                default: break;
+            }
+            if (hit) return ov;
+        }
         if (stat == Off::ESTAT_DIFFICULTY_ID && g_trainer.enemy_difficulty > 0.5f) {
             static const uint32_t kDiffRet[] = {
                 0x41B3BC, // EnemyStats::GetDamage
@@ -3670,6 +3724,7 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
         static const unsigned char kDmul[15] = { 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1 };
         typedef float (__fastcall* GetStatIdxFn)(int, void*);
         GetStatIdxFn gs = (GetStatIdxFn)(g_ga + Off::PICKUP_GETSTAT_RVA);
+        InterlockedExchange(&g_spoof_natural_stat_ctx, 1);
         for (int i = 0; i < 15; i++) {
             float v = gs(kDStat[i], nullptr);
             if (v == v && v >= 0.0f && v < 1.0e6f) {
@@ -3678,6 +3733,7 @@ static void spoof_sanitize_details(int* d, bool from_upload) {
                 d[41 + i] = iv;
             }
         }
+        InterlockedExchange(&g_spoof_natural_stat_ctx, 0);
     }
     if (d[41] < 0) d[41] = 0;
     if (d[42] < 0) d[42] = 0;
