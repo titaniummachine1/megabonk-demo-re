@@ -3002,7 +3002,7 @@ static void draw_spawn_menu() {
             ImGui::TextDisabled("Local stat modifiers: 0 = natural (the game's own value is used).");
             ImGui::TextDisabled("Spoofed leaderboard uploads always keep the natural stats (never these sliders).");
             ImGui::TextDisabled("These override EStat values inside the game's formulas. NOTE: 'Damage multiplier'");
-            ImGui::TextDisabled("here is the DamageMultiplier STAT (0x0C); the main menu 'Damage boost (+10% steps)' is");
+            ImGui::TextDisabled("here is the DamageMultiplier STAT (0x0C); the main menu 'Damage boost (+10%% steps)' is");
             ImGui::TextDisabled("a separate per-hit lethal-adjust on DamageContainer damage. They stack if both are set.");
             ImGui::Separator();
             const char* pf = g_trainer.stat_dmg_pct < 0.5f ? "natural" : "%.0f%%";
