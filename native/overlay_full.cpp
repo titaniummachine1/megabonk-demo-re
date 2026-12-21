@@ -2170,7 +2170,7 @@ struct Trainer {
     // normal q1, nearest on ties) and triggers it through the game's own TryInteract path.
     void auto_chest_scan(void* di_self, uint64_t now) {
         if (!auto_chests || !g_ga || !di_self) return;
-        if (now - last_auto_chest < 1000) return;
+        if (now - last_auto_chest < (spoofer ? 3000u : 1000u)) return;
         last_auto_chest = now;
         if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
         if (!chest_klass) return;
@@ -2340,7 +2340,7 @@ struct Trainer {
                 stonks_refreshes = 0;
                 burgers_collected = 0;
                 auto_chests_opened = 0;
-                last_auto_chest = 0;
+                last_auto_chest = spoofer ? GetTickCount64() : 0; // spoofer: short grace before first chest
                 memset(g_fb_cache_col, 0, sizeof(g_fb_cache_col));
                 memset(g_fb_cache_ts, 0, sizeof(g_fb_cache_ts));
             }
@@ -3078,9 +3078,49 @@ static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
 // clean the array in place: clear Potato.flags (details[40]) and clamp the damage/kills-per-minute
 // telemetry under 75% of the game's own Potato thresholds, so the run passes validation and the
 // uploaded telemetry stays plausible. Hash, score, kills and XP fields are left untouched.
+static int g_spoof_log_budget = 20;
+
 static void spoof_sanitize_details(int* d) {
     if (!d) return;
-    d[40] = 0; // Potato.flags
+    const int orig_sec = d[2], orig_flags = d[40], orig_xp = d[8];
+    d[40] = 0; // Potato.flags (incl. Gold / Damage / KillsPerMinute / Collision / Hp / Kills)
+
+    // 1) Auto-fix run time: CanShowScore requires kills <= max(10000, sec*500) and
+    //    details[6] <= min(sec/60, 1500) + 420. Bump played seconds minimally when needed.
+    int kills = d[10] > d[9] ? d[10] : d[9];
+    long long need_sec = 0;
+    if (kills > 10000) need_sec = ((long long)kills + 499) / 500;
+    if (d[6] > 420) {
+        long long need6 = (long long)(d[6] - 420) * 60;
+        if (need6 > need_sec) need_sec = need6;
+    }
+    if (d[2] < 1) d[2] = 1;
+    if (need_sec > d[2]) d[2] = (int)(need_sec > 2000000000LL ? 2000000000LL : need_sec);
+    if (d[2] > 2000000000) d[2] = 2000000000;
+
+    // 2) Clamp XP under CanShowScore bound: d[8] <= (d[11]*10 + d[10]) * rate * 1.5
+    {
+        float rate = 0.0f;
+        uintptr_t k = rd<uintptr_t>(g_ga + Off::LB_XP_RATE_SLOT_RVA);
+        if (k && readable(k + 0xB8, 8)) {
+            uintptr_t st = rd<uintptr_t>(k + 0xB8);
+            if (st) {
+                float r = rd<float>(st);
+                if (r > 0.0001f && r < 1e6f) rate = r;
+            }
+        }
+        if (rate > 0.0f) {
+            double xpbound_d = (double)((long long)d[11] * 10 + d[10]) * (double)rate * 1.5;
+            if (xpbound_d < 0.0) xpbound_d = 0.0;
+            if (xpbound_d > 2000000000.0) xpbound_d = 2000000000.0;
+            int xpbound = (int)(xpbound_d * 0.9); // 10% safety margin
+            if (d[8] < 0) d[8] = 0;
+            if (d[8] > xpbound) d[8] = xpbound;
+        }
+    }
+
+    // 3) Potato telemetry: clamp damage / kills-per-minute buckets under 75% of the game's
+    //    own thresholds and make them rise progressively with run time instead of spiking.
     uintptr_t ps = g_trainer.potato_static;
     if (ps && readable(ps + 0x50, 4)) {
         float caps[4] = {
@@ -3094,20 +3134,41 @@ static void spoof_sanitize_details(int* d) {
                 if (v > lim) d[26 + i] = lim;
             }
         }
+        for (int i = 1; i < 4; i++)
+            if (d[26 + i] < d[26 + i - 1]) d[26 + i] = d[26 + i - 1];
+
         int km[4] = {
             rd<int>(ps + Off::POTATO_MAXKILLS1), rd<int>(ps + Off::POTATO_MAXKILLS2),
             rd<int>(ps + Off::POTATO_MAXKILLS5), rd<int>(ps + Off::POTATO_MAXKILLS10) };
+        static const int kMinMark[4] = { 1, 2, 5, 10 };
+        double secs = d[2] > 0 ? (double)d[2] : 1.0;
+        double total_min = secs / 60.0;
         for (int i = 0; i < 4; i++) {
             int v = d[30 + i];
-            if (v < 0) { d[30 + i] = 0; continue; }
+            if (v < 0) v = 0;
+            if (v > kills) v = kills;
             if (km[i] > 0) {
-                int lim = (int)(km[i] * 0.75);
-                if (v > lim) d[30 + i] = lim;
+                int lim = (int)((long long)km[i] * 3 / 4);
+                if (v > lim) v = lim;
             }
+            // progressive ramp: cumulative kills at minute mark ~= overall rate * mark (+25% slack)
+            double frac = total_min > 0.0 ? (double)kMinMark[i] / total_min : 1.0;
+            if (frac > 1.0) frac = 1.0;
+            int climb = (int)((double)kills * frac * 1.25) + 10;
+            if (v > climb) v = climb;
+            if (i > 0 && v < d[30 + i - 1]) v = d[30 + i - 1];
+            d[30 + i] = v;
         }
     }
     if (d[41] < 0) d[41] = 0; // Difficulty * 100 (natural thanks to consumer-scoped GetStat)
     if (d[42] < 0) d[42] = 0; // Luck * 100
+
+    if (g_spoof_log_budget > 0 && (d[2] != orig_sec || orig_flags != 0 || d[8] != orig_xp)) {
+        g_spoof_log_budget--;
+        log_line("spoofer: sanitized details kills=%d sec %d->%d xp %d->%d flags %d->0 km=[%d,%d,%d,%d] dmg=[%d,%d,%d,%d]",
+                 kills, orig_sec, d[2], orig_xp, d[8], orig_flags,
+                 d[30], d[31], d[32], d[33], d[26], d[27], d[28], d[29]);
+    }
 }
 
 static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* details, void* outmsg, void* extra) {
