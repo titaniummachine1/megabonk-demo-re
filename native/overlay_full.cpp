@@ -755,6 +755,36 @@ static void queue_powerup_request(int ePickup) {
 }
 
 // ---------------------------------------------------------------------------
+// Spawn / Give menu: give request queue (menu render thread -> main thread)
+// ---------------------------------------------------------------------------
+enum GiveKind { GIVE_ITEM = 1, GIVE_WEAPON = 2, GIVE_TOME = 3 };
+struct GiveReq { int kind; void* obj; int id; };
+static GiveReq g_give_queue[64];
+static volatile LONG g_give_head = 0;
+static volatile LONG g_give_tail = 0;
+static void queue_give_request(int kind, void* obj, int id) {
+    LONG t = InterlockedCompareExchange(&g_give_tail, 0, 0);
+    if (t - InterlockedCompareExchange(&g_give_head, 0, 0) >= 64) return;
+    g_give_queue[t & 63] = { kind, obj, id };
+    InterlockedIncrement(&g_give_tail);
+}
+
+static void il2cpp_str_to_ascii(void* s, char* out, size_t maxn) {
+    out[0] = 0;
+    if (!s || maxn < 2) return;
+    uintptr_t sp = (uintptr_t)s;
+    if (!readable(sp + 0x14, 4)) return;
+    int len = rd<int>(sp + 0x10);
+    if (len < 0 || len > 200) return;
+    size_t o = 0;
+    for (int i = 0; i < len && o + 1 < maxn; i++) {
+        uint16_t c = rd<uint16_t>(sp + 0x14 + (uintptr_t)i * 2);
+        out[o++] = (c >= 32 && c < 127) ? (char)c : '?';
+    }
+    out[o] = 0;
+}
+
+// ---------------------------------------------------------------------------
 // Trainer state
 // ---------------------------------------------------------------------------
 static void (__fastcall* oTryInteract)(void*, void*) = nullptr; // original DetectInteractables::TryInteract
@@ -894,6 +924,18 @@ struct Trainer {
     bool settings_loaded = false;
     uint32_t settings_hash = 0;
     uint64_t settings_dirty_time = 0;
+
+    // Spawn / Give menu state
+    bool show_spawn_menu = true; // TEMP default for live verification
+    int  give_kind = 0;          // 0 items, 1 weapons, 2 tomes
+    char give_search[64] = "";
+    char summon_search[64] = "";
+    char spawn_toast[160] = "";
+    uint64_t spawn_toast_until = 0;
+    struct SpawnEntry { void* obj; int id; char name[96]; };
+    std::vector<SpawnEntry> give_items, give_weapons, give_tomes, summon_enemies;
+    uintptr_t spawn_lists_sig = 0;
+    bool spawn_lists_built = false;
 
     // status
     int last_hp = 0, last_max_hp = 0;
@@ -2311,6 +2353,126 @@ struct Trainer {
         }
     }
 
+    // ---- Spawn / Give menu: registry lists + give requests (main thread) ----------------
+    void ensure_spawn_lists() {
+        if (!show_spawn_menu || !g_ga) return;
+        uintptr_t klass = rd<uintptr_t>(g_ga + Off::DATA_MANAGER_SLOT_RVA);
+        uintptr_t st = klass ? rd<uintptr_t>(klass + Off::KLASS_STATIC_FIELDS) : 0;
+        uintptr_t dm = st ? rd<uintptr_t>(st + Off::DATA_MANAGER_INSTANCE_STATIC_OFF) : 0;
+        if (!dm) return;
+        // DataManager fields are Dictionary<enumId, Data> (Dictionary layout: count +0x20,
+        // entries Il2CppArray at +0x18; Entry = {int hashCode, int next, int key, pad, void* value} 24 bytes).
+        auto dict_hdr = [&](uintptr_t off, uintptr_t& dict, uintptr_t& entries, int& count) {
+            dict = rd<uintptr_t>(dm + off);
+            entries = 0;
+            count = 0;
+            if (dict && readable(dict + 0x20, 4)) {
+                int c = rd<int>(dict + 0x20);
+                uintptr_t e = rd<uintptr_t>(dict + 0x18);
+                if (c >= 0 && c <= 4096 && e && readable(e + 0x20, 4)) {
+                    entries = e;
+                    count = c;
+                } else dict = 0;
+            }
+        };
+        uintptr_t d_items = 0, e_items = 0, d_weapons = 0, e_weapons = 0, d_tomes = 0, e_tomes = 0, d_enemies = 0, e_enemies = 0;
+        int n_items = 0, n_weapons = 0, n_tomes = 0, n_enemies = 0;
+        dict_hdr(Off::DM_ITEMS_OFF, d_items, e_items, n_items);
+        dict_hdr(Off::DM_WEAPONS_OFF, d_weapons, e_weapons, n_weapons);
+        dict_hdr(Off::DM_TOMES_OFF, d_tomes, e_tomes, n_tomes);
+        dict_hdr(Off::DM_ENEMIES_OFF, d_enemies, e_enemies, n_enemies);
+        uintptr_t sig = d_items ^ (d_weapons << 1) ^ (d_tomes << 2) ^ (d_enemies << 3) ^
+                        ((uintptr_t)n_items << 24) ^ ((uintptr_t)n_weapons << 36) ^ ((uintptr_t)n_tomes << 44);
+        if (spawn_lists_built && sig == spawn_lists_sig) return;
+        spawn_lists_sig = sig;
+        spawn_lists_built = true;
+
+        typedef void* (__fastcall* NameFn)(void*, void*);
+        auto fill = [&](std::vector<SpawnEntry>& out, uintptr_t entries, uintptr_t name_rva) {
+            out.clear();
+            if (!entries) return;
+            int len = rd<int>(entries + 0x18);
+            if (len <= 0 || len > 4096) return;
+            uintptr_t base = entries + 0x20;
+            if (!readable(base, (size_t)len * 24)) return;
+            NameFn namefn = name_rva ? (NameFn)(g_ga + name_rva) : nullptr;
+            for (int i = 0; i < len; i++) {
+                uintptr_t ep = base + (uintptr_t)i * 24;
+                int key = rd<int>(ep + 8);
+                void* obj = (void*)rd<uintptr_t>(ep + 16);
+                if (!obj || key < 0 || !readable((uintptr_t)obj + 0x14, 4)) continue;
+                SpawnEntry e{};
+                e.obj = obj;
+                e.id = key;
+                if (namefn) {
+                    void* str = namefn(obj, nullptr);
+                    il2cpp_str_to_ascii(str, e.name, sizeof(e.name));
+                }
+                if (!e.name[0]) snprintf(e.name, sizeof(e.name), "data #%d (id %d)", i, e.id);
+                out.push_back(e);
+            }
+        };
+        fill(give_items, e_items, Off::ITEMDATA_GETINTERNALNAME_RVA);
+        fill(give_weapons, e_weapons, Off::WEAPONDATA_GETINTERNALNAME_RVA);
+        fill(give_tomes, e_tomes, Off::TOMEDATA_GETINTERNALNAME_RVA);
+        fill(summon_enemies, e_enemies, Off::ENEMYDATA_GETNAME_RVA);
+        log_line("spawn menu: data loaded items=%d weapons=%d tomes=%d enemies=%d",
+                 (int)give_items.size(), (int)give_weapons.size(), (int)give_tomes.size(), (int)summon_enemies.size());
+    }
+
+    void process_give_requests(void* di_self) {
+        if (!g_ga || !g_guard_ok) return;
+        LONG h = InterlockedCompareExchange(&g_give_head, 0, 0);
+        LONG t = InterlockedCompareExchange(&g_give_tail, 0, 0);
+        if (h == t) return;
+        uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+        char nm[64];
+        uintptr_t mp = 0, inv = 0;
+        if (mpk && klass_name(mpk, nm, sizeof(nm)) && strcmp(nm, "MyPlayer") == 0) {
+            uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+            mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+            inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+        }
+        for (LONG i = h; i < t; i++) {
+            GiveReq rq = g_give_queue[i & 63];
+            if (!inv) {
+                log_line("spawn menu: give failed (no inventory) kind=%d id=%d", rq.kind, rq.id);
+                continue;
+            }
+            typedef void (__fastcall* AddItemFn)(void*, int, int);
+            typedef void* (__fastcall* AddWeaponFn)(void*, void*, int, int);
+            typedef void* (__fastcall* GetOfferFn)(void*, void*, void*);
+            typedef void (__fastcall* AddTomeFn)(void*, void*, void*, int, uint64_t);
+            if (rq.kind == GIVE_ITEM) {
+                uintptr_t itemInv = rd<uintptr_t>(inv + Off::PLAYER_INV_ITEM_INV_OFF);
+                if (itemInv) {
+                    ((AddItemFn)(g_ga + Off::ITEM_INV_ADDITEM_RVA))((void*)itemInv, rq.id, 0);
+                    log_line("spawn menu: gave item id=%d (inv=0x%llx)", rq.id, (unsigned long long)itemInv);
+                    snprintf(spawn_toast, sizeof(spawn_toast), "Gave item id %d", rq.id);
+                    spawn_toast_until = GetTickCount64() + 2500;
+                }
+            } else if (rq.kind == GIVE_WEAPON) {
+                uintptr_t wInv = rd<uintptr_t>(inv + Off::PLAYER_INV_WEAPON_INV_OFF);
+                if (wInv && rq.obj) {
+                    ((AddWeaponFn)(g_ga + Off::WEAPON_INV_ADDWEAPON_RVA))((void*)wInv, rq.obj, 0, 0);
+                    log_line("spawn menu: gave weapon id=%d (inv=0x%llx)", rq.id, (unsigned long long)wInv);
+                    snprintf(spawn_toast, sizeof(spawn_toast), "Gave weapon id %d", rq.id);
+                    spawn_toast_until = GetTickCount64() + 2500;
+                }
+            } else if (rq.kind == GIVE_TOME) {
+                uintptr_t tInv = rd<uintptr_t>(inv + Off::PLAYER_INV_TOME_INV_OFF);
+                if (tInv && rq.obj) {
+                    void* offer = ((GetOfferFn)(g_ga + Off::TOMEDATA_GETUPGRADEOFFER_RVA))(rq.obj, nullptr, nullptr);
+                    ((AddTomeFn)(g_ga + Off::TOME_INV_ADDTOME_RVA))((void*)tInv, rq.obj, offer, 0, 0);
+                    log_line("spawn menu: gave tome id=%d (inv=0x%llx offer=%p)", rq.id, (unsigned long long)tInv, offer);
+                    snprintf(spawn_toast, sizeof(spawn_toast), "Gave tome id %d", rq.id);
+                    spawn_toast_until = GetTickCount64() + 2500;
+                }
+            }
+        }
+        InterlockedExchange(&g_give_head, t);
+    }
+
     // Spoofer: keep Potato.flags clear in live memory so the run never accumulates cheat flags.
     void apply_spoofer() {
         if (!spoofer || !potato_static) return;
@@ -2427,6 +2589,8 @@ struct Trainer {
         apply_charge_shrines(now);
         apply_auto_magnet(auto_freebies);
         process_powerup_requests(di_self);
+        process_give_requests(di_self);
+        ensure_spawn_lists();
         apply_perma_stonks(now);
         apply_spoofer();
         update_borgar_cache(di_self);
@@ -2654,6 +2818,131 @@ static void create_rtv(IDXGISwapChain* sw) {
     }
 }
 
+static int fuzzy_score(const char* query, const char* text) {
+    if (!query || !*query) return 1;
+    int qi = 0, score = 0, consec = 0;
+    for (const char* p = text; *p && query[qi]; p++) {
+        char a = *p, b = query[qi];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a == b) {
+            qi++;
+            consec++;
+            score += 10 + consec * 5;
+        } else {
+            consec = 0;
+        }
+    }
+    return query[qi] ? 0 : score;
+}
+
+static void draw_spawn_menu() {
+    ImGui::SetNextWindowPos(ImVec2(600, 50), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(560, 720), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Spawn / Give  [separate window]", &g_trainer.show_spawn_menu)) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginTabBar("##spawn_tabs")) {
+        if (ImGui::BeginTabItem("Give")) {
+            static const char* kKinds[3] = { "Items", "Weapons", "Tomes" };
+            for (int k = 0; k < 3; k++) {
+                if (k) ImGui::SameLine();
+                if (ImGui::RadioButton(kKinds[k], g_trainer.give_kind == k)) g_trainer.give_kind = k;
+            }
+            ImGui::InputTextWithHint("##give_search", "Fuzzy search (name or id)...", g_trainer.give_search, sizeof(g_trainer.give_search));
+            std::vector<Trainer::SpawnEntry>* list = g_trainer.give_kind == 0 ? &g_trainer.give_items :
+                (g_trainer.give_kind == 1 ? &g_trainer.give_weapons : &g_trainer.give_tomes);
+            struct Hit { int score; int idx; };
+            static std::vector<Hit> hits;
+            hits.clear();
+            char idbuf[32];
+            for (int i = 0; i < (int)list->size(); i++) {
+                const auto& e = (*list)[i];
+                snprintf(idbuf, sizeof(idbuf), "%d", e.id);
+                int sc = fuzzy_score(g_trainer.give_search, e.name);
+                int sid = fuzzy_score(g_trainer.give_search, idbuf);
+                if (sid > sc) sc = sid;
+                if (sc > 0) hits.push_back({ sc, i });
+            }
+            std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+                if (a.score != b.score) return a.score > b.score;
+                return a.idx < b.idx;
+            });
+            ImGui::TextDisabled("%d / %d entries", (int)hits.size(), (int)list->size());
+            ImGui::BeginChild("##give_list", ImVec2(0, 560), true);
+            for (size_t hi = 0; hi < hits.size() && hi < 400; hi++) {
+                const auto& e = (*list)[hits[hi].idx];
+                ImGui::PushID(hits[hi].idx);
+                char label[160];
+                snprintf(label, sizeof(label), "%s  (id %d)", e.name, e.id);
+                ImGui::Selectable(label, false, ImGuiSelectableFlags_AllowDoubleClick);
+                ImGui::SameLine(ImGui::GetWindowWidth() - 70);
+                if (ImGui::SmallButton("Give")) {
+                    queue_give_request(g_trainer.give_kind == 0 ? GIVE_ITEM :
+                                       (g_trainer.give_kind == 1 ? GIVE_WEAPON : GIVE_TOME), e.obj, e.id);
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+            if (g_trainer.spawn_toast[0] && GetTickCount64() < g_trainer.spawn_toast_until)
+                ImGui::TextColored(ImVec4(0.55f, 1.0f, 0.55f, 1.0f), "%s", g_trainer.spawn_toast);
+            else
+                ImGui::TextDisabled("Give actions run on the game main thread. (Upgrade/level editing: next update)");
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Summon")) {
+            ImGui::InputTextWithHint("##summon_search", "Fuzzy search (powerups / entities)...", g_trainer.summon_search, sizeof(g_trainer.summon_search));
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerups (spawn at your feet; in-run only)");
+            if (ImGui::Button("Atomic Bomb (Nuke)")) queue_powerup_request(Off::EPICKUP_NUKE);
+            ImGui::SameLine();
+            if (ImGui::Button("Lightning / Rage")) queue_powerup_request(Off::EPICKUP_RAGE);
+            ImGui::SameLine();
+            if (ImGui::Button("Haste")) queue_powerup_request(Off::EPICKUP_HASTE);
+            if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
+                queue_powerup_request(Off::EPICKUP_NUKE);
+                queue_powerup_request(Off::EPICKUP_RAGE);
+                queue_powerup_request(Off::EPICKUP_HASTE);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Time Freeze")) queue_powerup_request(Off::EPICKUP_TIME);
+            ImGui::SameLine();
+            if (ImGui::Button("Shield")) queue_powerup_request(Off::EPICKUP_SHIELD);
+            if (ImGui::Button("Stonks (gold)")) queue_powerup_request(Off::EPICKUP_STONKS);
+            ImGui::SameLine();
+            if (ImGui::Button("Magnet (all XP)")) queue_powerup_request(Off::EPICKUP_MAGNET);
+            ImGui::SameLine();
+            if (ImGui::Button("Health")) queue_powerup_request(Off::EPICKUP_HEALTH);
+            ImGui::TextDisabled("  spawned: %d", g_trainer.powerups_spawned);
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Entities");
+            if (g_trainer.summon_enemies.empty()) {
+                ImGui::TextDisabled("  Enemy registry not loaded yet (open in a run). Enemy/chest summoning: next update (needs pool spawn pipeline).");
+            } else {
+                ImGui::BeginChild("##enemy_list", ImVec2(0, 420), true);
+                int shown = 0;
+                for (int i = 0; i < (int)g_trainer.summon_enemies.size() && shown < 300; i++) {
+                    const auto& e = g_trainer.summon_enemies[i];
+                    if (fuzzy_score(g_trainer.summon_search, e.name) <= 0) continue;
+                    ImGui::PushID(10000 + i);
+                    ImGui::TextDisabled("%s (id %d)", e.name, e.id);
+                    ImGui::SameLine(ImGui::GetWindowWidth() - 90);
+                    ImGui::BeginDisabled();
+                    ImGui::SmallButton("Spawn (soon)");
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                    shown++;
+                }
+                ImGui::EndChild();
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
 static void draw_menu() {
     ImGui::SetNextWindowPos(ImVec2(40, 60), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_FirstUseEver);
@@ -2661,6 +2950,7 @@ static void draw_menu() {
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
     ImGui::Separator();
     ImGui::Checkbox("God mode / full health  (F1)", &g_trainer.god_mode);
+    ImGui::Checkbox("Spawn / Give menu (separate window: fuzzy search, give items/weapons/tomes, powerups)", &g_trainer.show_spawn_menu);
     ImGui::Checkbox("Enemy no-clip (disable Player<->Enemy collision / no pushing)  (F10)", &g_trainer.enemy_noclip);
     {
         int dmg_steps = (int)lroundf(g_trainer.damage_mult);
@@ -2706,28 +2996,7 @@ static void draw_menu() {
     ImGui::Checkbox("Perma Stonks (Stonks gold powerup effect never expires)", &g_trainer.perma_stonks);
     ImGui::Checkbox("Bunnyhop (hold Space = jump again as soon as possible)", &g_trainer.bunnyhop);
     ImGui::Checkbox("Pause game while this menu is open", &g_trainer.pause_on_menu);
-    ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Powerup spawner (spawns at your feet; in-run only)");
-    if (ImGui::Button("Atomic Bomb (Nuke)")) queue_powerup_request(Off::EPICKUP_NUKE);
-    ImGui::SameLine();
-    if (ImGui::Button("Lightning / Rage (dmg + atk speed)")) queue_powerup_request(Off::EPICKUP_RAGE);
-    ImGui::SameLine();
-    if (ImGui::Button("Haste (speed)")) queue_powerup_request(Off::EPICKUP_HASTE);
-    if (ImGui::Button("Combo: Nuke + Rage + Haste")) {
-        queue_powerup_request(Off::EPICKUP_NUKE);
-        queue_powerup_request(Off::EPICKUP_RAGE);
-        queue_powerup_request(Off::EPICKUP_HASTE);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Time Freeze")) queue_powerup_request(Off::EPICKUP_TIME);
-    ImGui::SameLine();
-    if (ImGui::Button("Shield")) queue_powerup_request(Off::EPICKUP_SHIELD);
-    if (ImGui::Button("Stonks (gold)")) queue_powerup_request(Off::EPICKUP_STONKS);
-    ImGui::SameLine();
-    if (ImGui::Button("Magnet (all XP)")) queue_powerup_request(Off::EPICKUP_MAGNET);
-    ImGui::SameLine();
-    if (ImGui::Button("Health")) queue_powerup_request(Off::EPICKUP_HEALTH);
-    ImGui::TextDisabled("  spawned: %d  |  powerups are pulled in like XP while Auto-collect is on (pickup magnet)", g_trainer.powerups_spawned);
+    ImGui::TextDisabled("Powerup spawner lives in the Spawn / Give window (checkbox above).");
     if (ImGui::Button("Save settings now")) g_trainer.save_settings();
     ImGui::SameLine();
     ImGui::TextDisabled("settings auto-save (F5 = rescan)");
@@ -2871,6 +3140,7 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     ImGui::GetIO().MouseDrawCursor = false;
     ImGui::NewFrame();
     if (g_show_menu) draw_menu();
+    if (g_show_menu && g_trainer.show_spawn_menu) draw_spawn_menu();
     ImGui::Render();
     if (g_rtv) {
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
