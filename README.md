@@ -1,5 +1,9 @@
 ﻿# Megabonk Demo â€” Reverse Engineering Notes & IL2CPP Offsets
 
+> Branch layout: **main** always carries the newest trainer for the latest game build
+> (Megabonk v1.0.69, native overlay native/overlay_full.cpp; latest is kept in sync with main).
+> The old Megabonk Demo v0.6.1b trainer lives on the separate demo branch. See BRANCHES.md.
+
 Research workspace for the Steam demo **Megabonk Demo** (v0.6, Unity IL2CPP metadata v29, x64).
 This repository documents the game's IL2CPP runtime layout, class/field offsets, method RVAs,
 leaderboard serialization and validation logic, and the progression formulas found in

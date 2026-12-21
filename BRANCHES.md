@@ -7,9 +7,17 @@ not know (see `megabonk_profiles.py`).
 
 | Branch  | Game build | Executable | GameAssembly.dll SHA-256 | Status |
 |---------|------------|------------|--------------------------|--------|
-| `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | verified offsets, tested live |
-| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | demo + full offsets derived; full attach, safety guard and all features (god mode, speed, interact range, pickup hook, chest filter) verified live in a 1.0.69 run; native ImGui overlay (native/overlay_full.cpp) verified live in-run (menu render, all cheats, F11 unload/restore, persistent guard); auto-collect free interactables and enemy no-clip verified live in-run; monster-drop chest auto-open and charge-shrine in-range verified live |
-| `main`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | frozen mirror of the original demo release |
+| `main`  | Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | **newest full trainer** (native/overlay_full.cpp); `main` always carries the latest trainer for the latest game build |
+| `latest`| Megabonk v1.0.69 (build 21750826) | `Megabonk.exe` | `4350a7ae25ba7aec35677c213fdceabbb638676bb00ab59131d7d9c37b6e3d9e` | kept in sync with `main` |
+| `demo`  | Megabonk Demo v0.6.1b | `Megabonk Demo.exe` | `64c4dbfe8b24da3efb87b6af2e0312f51e45a4a5c510f100c99b6dd5ebc36e1d` | demo-only trainer/overlay for the old demo build (separate branch) |
+
+The newest trainer (full v1.0.69 native ImGui overlay) lives on **`main`** (and `latest`, kept in
+sync): god mode, movement speed, interaction range, pickup radius hook, chest filter, auto-collect
+free things (pots, shrines, gifts, boombox, cages, monster-drop chests, burgers), enemy no-clip,
+Charge Shrine in-range, powerup spawner + pickup magnet, smart E priority, damage boost, perma
+Stonks, bunnyhop, enemy difficulty slider, Luck slider, free chests, free interactions (traders
+stay paid), auto-open affordable chests — all verified live on Megabonk v1.0.69. The old demo build
+(v0.6.1b) is supported only by the separate **`demo`** branch.
 
 ## How the trainer decides
 
