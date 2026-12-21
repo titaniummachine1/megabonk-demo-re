@@ -840,7 +840,8 @@ struct Trainer {
     int smart_interact_count = 0;
 
     // damage boost diagnostics (for status)
-    uint64_t dmg_hits = 0, dmg_onehit = 0, dmg_boosted = 0;
+    uint64_t dmg_hits = 0, dmg_onehit = 0, dmg_boosted = 0, dmg_split_hits = 0;
+    int dmg_split_log_budget = 10;
     double   dmg_last_step = 0.0;
 
     // perma Stonks bookkeeping
@@ -2313,11 +2314,41 @@ struct Trainer {
     // Spoofer: keep Potato.flags clear in live memory so the run never accumulates cheat flags.
     void apply_spoofer() {
         if (!spoofer || !potato_static) return;
-        if (!readable(potato_static + Off::POTATO_FLAGS, 4)) return;
+        if (!readable(potato_static + 0x70, 4)) return;
         int fl = rd<int>(potato_static + Off::POTATO_FLAGS);
         if (fl != 0) {
             int z = 0;
             write_mem(potato_static + Off::POTATO_FLAGS, &z, 4);
+        }
+        static uint64_t last_ops = 0;
+        uint64_t now = GetTickCount64();
+        if (now - last_ops < 250) return;
+        last_ops = now;
+        // Keep lastCollisionTime fresh so CheckCollision never flags 60s without enemy contact
+        // (noclip + no-touch play would otherwise set the Collision bit).
+        if (!my_time_static) {
+            uintptr_t mk = resolve_class(Off::SLOT_MY_TIME, "MyTime");
+            if (mk) my_time_static = rd<uintptr_t>(mk + Off::KLASS_STATIC_FIELDS);
+        }
+        if (my_time_static) {
+            float t = rd<float>(my_time_static + Off::MYTIME_TIME_FIELD);
+            if (t >= 0.0f && t < 1e9f) write_mem(potato_static + 0x00, &t, 4);
+        }
+        // Keep lastGoldCount synced with current gold so VerifyGold never sees a >10% gold jump
+        // (perma Stonks gold per kill / free chests).
+        uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+        char nm[64];
+        if (mpk && klass_name(mpk, nm, sizeof(nm)) && strcmp(nm, "MyPlayer") == 0) {
+            uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+            uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+            uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+            if (inv) {
+                float gold = rd<float>(inv + Off::PLAYER_INV_GOLD_OFF);
+                if (gold >= 0.0f && gold < 1e9f) {
+                    int gi = (int)gold;
+                    write_mem(potato_static + 0x68, &gi, 4);
+                }
+            }
         }
     }
 
@@ -2925,6 +2956,37 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
                 }
             }
             if (desired < 0.0f) desired = 0.0f;
+            // Spoofer multi-hit: if the required boost is > x2.0 and can be split into 2..16
+            // plausible hits (each <= x2.0), deliver them as separate Enemy::Damage calls so the
+            // monster dies from several believable hits instead of one huge hit.
+            if (g_trainer.spoofer && orig > 0.0f && desired > orig && hp > 0.0f) {
+                float need_factor = desired / orig;
+                if (need_factor > 2.0f) {
+                    int n = (int)ceilf(need_factor / 2.0f);
+                    if (n >= 2 && n <= 16) {
+                        int done_hits = 0;
+                        for (int h = 0; h < n; h++) {
+                            if (!readable((uintptr_t)self + Off::ENEMY_HP_FIELD, 4)) break;
+                            float hp_now = rd<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
+                            if (!(hp_now > 0.0f)) break;
+                            float need_f = (hp_now * 1.02f) / (orig * extra);
+                            float use_f = need_f > 2.0f ? 2.0f : need_f;
+                            if (use_f < 1.0f) use_f = 1.0f;
+                            float dmg = orig * use_f;
+                            *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = dmg;
+                            if (oEnemyDamage) oEnemyDamage(self, container, method);
+                            done_hits++;
+                            g_trainer.dmg_split_hits++;
+                        }
+                        *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
+                        if (g_trainer.dmg_split_log_budget > 0) {
+                            g_trainer.dmg_split_log_budget--;
+                            log_line("spoofer: split hit into %d believable hits (orig=%.1f needed x%.2f)", done_hits, orig, desired / orig);
+                        }
+                        return;
+                    }
+                }
+            }
             if (desired != orig) {
                 *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = desired;
                 wrote = true;
@@ -3080,7 +3142,7 @@ static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
 // uploaded telemetry stays plausible. Hash, score, kills and XP fields are left untouched.
 static int g_spoof_log_budget = 20;
 
-static void spoof_sanitize_details(int* d) {
+static void spoof_sanitize_details(int* d, bool from_upload) {
     if (!d) return;
     const int orig_sec = d[2], orig_flags = d[40], orig_xp = d[8];
     d[40] = 0; // Potato.flags (incl. Gold / Damage / KillsPerMinute / Collision / Hp / Kills)
@@ -3160,8 +3222,35 @@ static void spoof_sanitize_details(int* d) {
             d[30 + i] = v;
         }
     }
-    if (d[41] < 0) d[41] = 0; // Difficulty * 100 (natural thanks to consumer-scoped GetStat)
-    if (d[42] < 0) d[42] = 0; // Luck * 100
+    // 4) Hard guarantee: rebuild the uploaded 15-stat block (details[41..55]) from the game's
+    //    real PlayerStats::GetStat values (same stat ids/multipliers UploadScore uses). This
+    //    ensures cheat sliders (Difficulty, Luck, interact/pickup radius, speed, ...) never leak
+    //    into the uploaded snapshot — only the game's own item-derived stats are exposed.
+    //    Only done for UploadScore calls (run-end context, player inventory alive).
+    if (from_upload && g_ga) {
+        static const int kDStat[15] = {
+            0x26, 0x1E, 0x04, 0x19, 0x00, 0x0C, 0x0F, 0x12, 0x13, 0x09, 0x20, 0x1D, 0x10, 0x11, 0x1F };
+        static const unsigned char kDmul[15] = { 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1 };
+        typedef float (__fastcall* GetStatIdxFn)(int, void*);
+        GetStatIdxFn gs = (GetStatIdxFn)(g_ga + Off::PICKUP_GETSTAT_RVA);
+        for (int i = 0; i < 15; i++) {
+            float v = gs(kDStat[i], nullptr);
+            if (v == v && v >= 0.0f && v < 1.0e6f) {
+                int iv = kDmul[i] ? (int)(v * 100.0f) : (int)v;
+                if (iv < 0) iv = 0;
+                d[41 + i] = iv;
+            }
+        }
+    }
+    if (d[41] < 0) d[41] = 0;
+    if (d[42] < 0) d[42] = 0;
+    if (d[34] < 0) d[34] = 0;
+    {
+        int maxb = d[26];
+        for (int i = 1; i < 4; i++) if (d[26 + i] > maxb) maxb = d[26 + i];
+        if (d[34] < maxb) d[34] = maxb;
+    }
+    for (int i = 35; i <= 39; i++) if (d[i] < 0) d[i] = 0;
 
     if (g_spoof_log_budget > 0 && (d[2] != orig_sec || orig_flags != 0 || d[8] != orig_xp)) {
         g_spoof_log_budget--;
@@ -3171,14 +3260,36 @@ static void spoof_sanitize_details(int* d) {
     }
 }
 
+static int g_upload_capture_budget = 30;
+
+static void spoof_log_capture(int score, int* d, int canshow) {
+    log_line("upload capture: score=%d canshow=%d sec=%d lvl=%d kills=%d enemyKills=%d xp=%d flags=%d dmg=[%d,%d,%d,%d] km=[%d,%d,%d,%d] totDmg=%d coll=%d pdmgCalls=%d blocks=%d taken=%d totTaken=%d",
+             score, canshow, d[2], d[7], d[10], d[9], d[8], d[40],
+             d[26], d[27], d[28], d[29], d[30], d[31], d[32], d[33],
+             d[34], d[35], d[36], d[37], d[38], d[39]);
+    log_line("upload capture stats (natural item stats): diff=%d luck=%d armor=%d move=%d maxhp=%d dmgx=%d aspd=%d crit=%d critdmg=%d size=%d xpGain=%d pickupRange=%d proj=%d lifesteal=%d goldGain=%d",
+             d[41], d[42], d[43], d[44], d[45], d[46], d[47], d[48], d[49], d[50], d[51], d[52], d[53], d[54], d[55]);
+}
+
 static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* details, void* outmsg, void* extra) {
-    if (g_trainer.spoofer && details && readable((uintptr_t)details + 0x18, 4)) {
+    bool from_upload = false;
+    if (g_ga) {
+        uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
+        from_upload = (ret == 0x3E34BC); // UploadScore's call site
+    }
+    int* dp = nullptr;
+    if (details && readable((uintptr_t)details + 0x18, 4)) {
         int len = rd<int>((uintptr_t)details + 0x18);
         uintptr_t data = (uintptr_t)details + 0x20;
-        if (len >= 56 && readable(data, 56 * 4)) spoof_sanitize_details((int*)data);
+        if (len >= 56 && readable(data, 56 * 4)) dp = (int*)data;
     }
-    if (!oCanShowScore) return 0;
-    return oCanShowScore(ctx, score, details, outmsg, extra);
+    if (g_trainer.spoofer && dp) spoof_sanitize_details(dp, from_upload);
+    unsigned char r = oCanShowScore ? oCanShowScore(ctx, score, details, outmsg, extra) : 0;
+    if (from_upload && dp && g_upload_capture_budget > 0) {
+        g_upload_capture_budget--;
+        spoof_log_capture(score, dp, r ? 1 : 0);
+    }
+    return r;
 }
 
 static int __fastcall hkEnemyGetNumMaxEnemies(void* self, void* a2) {
