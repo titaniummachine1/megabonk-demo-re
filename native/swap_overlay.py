@@ -70,24 +70,15 @@ def main():
 
     pos = log_size()
     inject.unload()
-    patched_gap = False
     t0 = time.time()
     while time.time() - t0 < 12.0:
         txt = log_tail_from(pos)
-        if "shutdown: cheats restored" in txt:
-            if not patched_gap:
-                ok = game.write_exec(ga + DAMAGE_RVA, b"\xC3")
-                patched_gap = True
-                print(f"gap guard: Damage -> C3 ok={ok} at {time.time() - t0:.3f}s")
-            if "overlay unloaded" in txt:
-                break
+        if "overlay unloaded" in txt:
+            break
         time.sleep(0.004)
     else:
         print("timeout waiting for unload")
         return 1
-    if not patched_gap:
-        game.write_exec(ga + DAMAGE_RVA, b"\xC3")
-    print("Damage byte now:", game.read(ga + DAMAGE_RVA, 4).hex())
 
     t0 = time.time()
     while time.time() - t0 < 8.0:

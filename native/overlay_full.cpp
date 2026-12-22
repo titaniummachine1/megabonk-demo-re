@@ -967,8 +967,7 @@ struct Trainer {
     float di_base = 0, di_written = 0;
 
     // health
-    bool    damage_patched = false;
-    uint8_t damage_orig = 0;
+    bool    damage_repaired = false;
 
     // pickup hook
     bool      pickup_patched = false;
@@ -1237,12 +1236,25 @@ struct Trainer {
         return 0;
     }
 
-    void unpatch_damage() {
+    // One-time repair for stale old-style god-mode byte patch (Damage prologue C3 -> 40).
+    // Old overlay versions / swap_overlay gap guard wrote C3 to PlayerHealth::Damage; if the
+    // new DLL starts with god_mode=0 that C3 used to stay forever (invincible but "god off").
+    void repair_damage_prologue_once() {
         if (!g_ga) return;
-        if (damage_patched) {
-            uint8_t orig = damage_orig ? damage_orig : 0x40; // full prologue starts 40 53 56 57
-            write_mem(g_ga + Off::DAMAGE_RVA, &orig, 1, true);
-            damage_patched = false;
+        uintptr_t pa = g_ga + Off::DAMAGE_RVA;
+        uint8_t cur[8] = {};
+        if (!readable(pa, 8)) return;
+        memcpy(cur, (void*)pa, 8);
+        static const uint8_t kOrig[8] = {0x40,0x53,0x56,0x57,0x48,0x83,0xEC,0x50};
+        if (cur[0] != 0xC3) return;
+        if (memcmp(cur + 1, kOrig + 1, 7) == 0) {
+            uint8_t b = kOrig[0];
+            if (write_mem(pa, &b, 1, true))
+                log_line("repaired stale PlayerHealth::Damage prologue (C3 -> 40)");
+            else
+                log_line("ERROR: failed to repair PlayerHealth::Damage prologue");
+        } else {
+            log_line("WARNING: PlayerHealth::Damage begins with C3 but prologue differs; not repaired");
         }
     }
 
@@ -1250,26 +1262,14 @@ struct Trainer {
         if (!ph_klass) return;
         uintptr_t shared = (uintptr_t)InterlockedCompareExchangePointer((PVOID volatile*)&g_ph_addr_shared, nullptr, nullptr);
         if (shared && (!ph_addr || shared != ph_addr || !valid_health(ph_addr))) ph_addr = shared;
-        if (!ph_addr || !valid_health(ph_addr)) {
-            if (damage_patched && !god_mode) unpatch_damage();
-            return;
-        }
-        int hp = rd<int>(ph_addr + Off::PH_HP);
-        int mx = rd<int>(ph_addr + Off::PH_MAX_HP);
+        if (!ph_addr || !valid_health(ph_addr)) return;
+        int hp = rd_raw<int>(ph_addr + Off::PH_HP);
+        int mx = rd_raw<int>(ph_addr + Off::PH_MAX_HP);
         last_hp = hp; last_max_hp = mx;
-        if (god_mode) {
-            if (!damage_patched) {
-                uintptr_t pa = g_ga + Off::DAMAGE_RVA;
-                uint8_t cur = rd<uint8_t>(pa);
-                if (cur != 0xC3) {
-                    damage_orig = cur;
-                    if (write_mem(pa, "\xC3", 1, true)) damage_patched = true;
-                } else damage_patched = true;
-            }
-            if (mx > 0 && hp != mx) wr_raw<int>(ph_addr + Off::PH_HP, mx);
-        } else {
-            unpatch_damage();
-        }
+        // God mode no longer touches PlayerHealth::Damage or refills HP: hits/evasion/armor/
+        // damage events all run normally, HP drops normally, and the PlayerDied hook clamps a
+        // lethal result to 1 HP (this is just a safety floor in case a tick sees hp < 1).
+        if (god_mode && hp < 1) wr_raw<int>(ph_addr + Off::PH_HP, 1);
     }
 
     void apply_speed() {
@@ -2732,8 +2732,7 @@ struct Trainer {
         }
         int hp = rd<int>(ph_addr + Off::PH_HP);
         int mx = rd<int>(ph_addr + Off::PH_MAX_HP);
-        god_mode = false;       // must not revive/refill hp on next tick
-        unpatch_damage();       // restore real PlayerHealth::Damage (also irrelevant to KillPlayer)
+        god_mode = false;       // PlayerDied hook must let this death through
         log_line("die request: PlayerHealth::KillPlayer hp=%d/%d (end run)", hp, mx);
         typedef void (__fastcall* KillPlayerFn)(void*, void*);
         ((KillPlayerFn)(g_ga + Off::PH_KILLPLAYER_RVA))((void*)ph_addr, nullptr);
@@ -2791,6 +2790,7 @@ struct Trainer {
         }
         if (!g_ga) g_ga = (uintptr_t)GetModuleHandleW(L"GameAssembly.dll");
         if (!g_ga) { snprintf(status, sizeof(status), "GameAssembly.dll not found"); return; }
+        if (!damage_repaired) { damage_repaired = true; repair_damage_prologue_once(); }
         sync_run_generation();
         resolve_classes();
         uint64_t now = GetTickCount64();
@@ -2890,7 +2890,6 @@ struct Trainer {
     }
 
     void shutdown() {
-        unpatch_damage();
         restore_noclip_on_shutdown();
         restore_auto_magnet_on_shutdown();
         unpatch_pickup();
@@ -2951,6 +2950,8 @@ static void (__fastcall* oChangeGold)(void*, int, unsigned char) = nullptr;
 static volatile LONG g_free_price_ctx = 0;
 static LPVOID g_canshow_target = nullptr;
 static unsigned char (__fastcall* oCanShowScore)(void*, int, void*, void*, void*) = nullptr;
+static LPVOID g_playerdied_target = nullptr;
+static void (__fastcall* oPlayerDied)(void*, void*) = nullptr;
 static LPVOID g_microwaveinteract_target = nullptr;
 static bool (__fastcall* oMicrowaveInteract)(void*, void*) = nullptr;
 static LPVOID g_microwavegetprice_target = nullptr;
@@ -3321,7 +3322,7 @@ static void draw_menu() {
     ImGui::TextColored(ImVec4(0.56f, 0.83f, 1.0f, 1.0f), "Megabonk v1.0.69 - in-game overlay");
     ImGui::SeparatorText("Player / Combat");
     ImGui::Checkbox("God mode", &g_trainer.god_mode);
-    hover_tip("Keeps your HP at max every tick and patches PlayerHealth::Damage to return immediately (you cannot take damage).");
+    hover_tip("Real damage still registers: armor, evasion, i-frames and on-damage effects run normally. HP drops normally but a lethal hit is clamped to 1 HP (death suppressed); HP is not refilled.");
     {
         bool in_run_now = InterlockedCompareExchange(&g_in_run_flag, 0, 0) != 0;
         if (!in_run_now) ImGui::BeginDisabled();
@@ -4274,6 +4275,20 @@ static void* __fastcall hkMicrowaveGetInteractString(void* self, void* method) {
     return oMicrowaveGetInteractString ? oMicrowaveGetInteractString(self, method) : nullptr;
 }
 
+// PlayerHealth::PlayerDied(this, mi): called from PlayerHealth::Damage when hp <= 0 and from
+// CheckDead. God mode clamps HP to 1 and suppresses the death instead of patching Damage out:
+// hit/evasion/armor/on-damage events already ran normally before this point.
+static void __fastcall hkPlayerHealthDied(void* self, void* method) {
+    if (self && g_ga && g_guard_ok && g_trainer.god_mode) {
+        wr_raw<int>((uintptr_t)self + Off::PH_HP, 1);
+        static volatile LONG logged = 0;
+        if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+            log_line("god mode: lethal hit clamped to 1 hp (PlayerDied suppressed)");
+        return;
+    }
+    if (oPlayerDied) oPlayerDied(self, method);
+}
+
 static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_render_done_evt) WaitForSingleObject(g_render_done_evt, INFINITE);
     else return 0;
@@ -4297,6 +4312,7 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_microwavegetprice_target) MH_DisableHook(g_microwavegetprice_target);
     if (g_microwaveinteractstr_target) MH_DisableHook(g_microwaveinteractstr_target);
     if (g_canshow_target) MH_DisableHook(g_canshow_target);
+    if (g_playerdied_target) MH_DisableHook(g_playerdied_target);
     if (g_veh_handle) { RemoveVectoredExceptionHandler(g_veh_handle); g_veh_handle = nullptr; }
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
@@ -4399,13 +4415,15 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s20 = MH_CreateHook(g_microwaveinteractstr_target, (LPVOID)&hkMicrowaveGetInteractString, (LPVOID*)&oMicrowaveGetInteractString);
     g_canshow_target = (LPVOID)(g_ga + Off::LB_CANSHOWSCORE_RVA);
     MH_STATUS s21 = MH_CreateHook(g_canshow_target, (LPVOID)&hkCanShowScore, (LPVOID*)&oCanShowScore);
+    g_playerdied_target = (LPVOID)(g_ga + Off::PH_PLAYERDIED_RVA);
+    MH_STATUS s22 = MH_CreateHook(g_playerdied_target, (LPVOID)&hkPlayerHealthDied, (LPVOID*)&oPlayerDied);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d enable=%d guard=%d",
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
-             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s4, g_guard_ok ? 1 : 0);
+             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
-        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s4 != MH_OK) {
+        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
