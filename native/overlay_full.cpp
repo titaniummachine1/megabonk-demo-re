@@ -935,7 +935,8 @@ struct Trainer {
     uintptr_t shady_klass = 0, microwave_klass = 0;
     uintptr_t menu_klasses[4] = {};    // menu-opening shrines (Balance, Moai) -> tier 2
     int       menu_class_count = 0;
-    uintptr_t special_klasses[16] = {}; // boss spawners / portals / crypts / fight triggers -> tier 3
+    uintptr_t special_klasses[16] = {}; // boss spawners / portals / crypts / fight triggers (close-only)
+    const char* special_names[16] = {};
     int       special_class_count = 0;
     bool      smart_classes_resolved = false;
     int smart_interact_log_budget = 80;
@@ -2205,7 +2206,10 @@ struct Trainer {
             };
             for (const char* nm : kSpecialNames) {
                 uintptr_t k = il2cpp_class("", nm);
-                if (k && special_class_count < 16) special_klasses[special_class_count++] = k;
+                if (k && special_class_count < 16) {
+                    special_names[special_class_count] = nm;
+                    special_klasses[special_class_count++] = k;
+                }
                 if (k && !strcmp(nm, "InteractableBossSpawner")) boss_spawner_klass = k;
                 if (k && !strcmp(nm, "InteractableBossSpawnerFinal")) boss_spawner_final_klass = k;
             }
@@ -2341,14 +2345,16 @@ struct Trainer {
                     can = ((CanInteractFn)can_fn)((void*)comp, (void*)can_mi);
                 if (!can) continue;
                 bool is_menu = false;
+                int special_idx = -1;
                 for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
-                for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; break; }
+                for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; special_idx = j; break; }
                 if (is_special) {
-                    // Boss spawners / portals (teleporters) / progression triggers: tier is decided
-                    // after distance below: close (<= 50 units) = top priority; far = LAST priority
-                    // (tier 4, below traders/menu shrines tier 3) so everything else is collected
-                    // first, but E still triggers it if nothing else actionable is in range.
-                    tier = 4; quality = 0; label = "special";
+                    // Boss spawners / portals (teleporters) / progression triggers are only handled
+                    // when the player is physically close (<= 50 units, close special tier below).
+                    // Never fire them remotely across a huge interact radius: that teleported the
+                    // player to the next stage before summoning/beating the boss.
+                    tier = 0; quality = 0;
+                    label = (special_idx >= 0 && special_names[special_idx]) ? special_names[special_idx] : "special";
                 } else if (is_trader) {
                     tier = 3; quality = 0; label = "trader";
                 } else if (is_menu) {
@@ -2375,8 +2381,8 @@ struct Trainer {
             float d2 = dx * dx + dy * dy + dz * dz;
             if (d2 > r2 + 1.0f) continue; // cached snapshot may predate recent player movement
             if (is_special) {
-                if (d2 <= 2500.0f) { tier = -1; quality = 1; label = "special_close"; }
-                else { tier = 4; quality = 0; label = "special_last"; }
+                if (d2 > 2500.0f) continue; // close-only (<= 50 units): works as game intended, no remote transitions
+                tier = -1; quality = 1;
             }
             bool better = false;
             if (!best_comp) better = true;
@@ -2432,17 +2438,32 @@ struct Trainer {
                          (unsigned long long)best_comp, best_tier, best_q, best_d2);
             }
         } else if (cur) {
-            // Nothing actionable in priority tiers. If the game's own selection is a chest that
-            // can't be afforded (or is already opening), clear it so E never shows "Can't afford";
-            // otherwise leave the game's selection alone (portals / boss spawners / etc. still work
-            // normally when you actually stand next to them).
+            // Nothing actionable in priority tiers. Clear unaffordable/opening chests and any
+            // far special (boss spawner / portal / progression trigger) that the game's raw huge
+            // DI range selected remotely, so pressing E never teleports to another stage or
+            // summons a boss unless the player is physically next to it (<= 50 units).
             uintptr_t ck = rd<uintptr_t>(cur);
+            bool clear_cur = false;
             if (chest_klass && ck == chest_klass) {
                 bool afford = ((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)cur, nullptr);
-                if (!afford || rd<uint8_t>(cur + Off::CHEST_OPENING_FIELD) != 0) {
-                    uintptr_t zero = 0;
-                    write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &zero, 8);
+                if (!afford || rd<uint8_t>(cur + Off::CHEST_OPENING_FIELD) != 0) clear_cur = true;
+            }
+            bool cur_special = false;
+            for (int j = 0; j < special_class_count; j++) if (ck == special_klasses[j]) { cur_special = true; break; }
+            if (cur_special) {
+                bool close = false;
+                void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr);
+                if (ctr) {
+                    float cpos[3] = { 0.0f, 0.0f, 0.0f };
+                    ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+                    float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+                    if (dx * dx + dy * dy + dz * dz <= 2500.0f) close = true;
                 }
+                if (!close) clear_cur = true;
+            }
+            if (clear_cur) {
+                uintptr_t zero = 0;
+                write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &zero, 8);
             }
         }
     }
