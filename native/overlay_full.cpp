@@ -959,6 +959,20 @@ struct Trainer {
     uint64_t smart_scan_ms = 0;
     float smart_scan_radius = 0.0f;
     uintptr_t last_smart_free = 0;
+    uintptr_t boss_spawner_klass = 0, boss_spawner_final_klass = 0;
+    uintptr_t boss_spawn_used[16] = {};
+    int boss_spawn_used_n = 0;
+    uintptr_t last_smart_boss = 0;
+
+    bool boss_spawn_used_has(uintptr_t c) const {
+        for (int i = 0; i < boss_spawn_used_n; i++) if (boss_spawn_used[i] == c) return true;
+        return false;
+    }
+    void boss_spawn_used_add(uintptr_t c) {
+        if (!c || boss_spawn_used_has(c)) return;
+        if (boss_spawn_used_n < 16) boss_spawn_used[boss_spawn_used_n++] = c;
+        else { for (int i = 1; i < 16; i++) boss_spawn_used[i - 1] = boss_spawn_used[i]; boss_spawn_used[15] = c; }
+    }
 
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
@@ -2139,6 +2153,8 @@ struct Trainer {
             for (const char* nm : kSpecialNames) {
                 uintptr_t k = il2cpp_class("", nm);
                 if (k && special_class_count < 16) special_klasses[special_class_count++] = k;
+                if (k && !strcmp(nm, "InteractableBossSpawner")) boss_spawner_klass = k;
+                if (k && !strcmp(nm, "InteractableBossSpawnerFinal")) boss_spawner_final_klass = k;
             }
             resolve_freebie_classes();
             log_line("smart E: classes resolved: menu=%d special=%d", menu_class_count, special_class_count);
@@ -2213,6 +2229,7 @@ struct Trainer {
         float best_d2 = 1e30f;
         const char* best_label = "";
         bool best_is_free = false;
+        bool best_is_boss = false;
 
         for (int i = 0; i < ncols; i++) {
             uintptr_t col = cols[i];
@@ -2235,6 +2252,9 @@ struct Trainer {
             int tier = 0, quality = 0;
             const char* label = "free";
             bool is_free_fallback = false;
+            bool is_boss_spawner = (boss_spawner_klass && k == boss_spawner_klass) ||
+                                   (boss_spawner_final_klass && k == boss_spawner_final_klass);
+            if (is_boss_spawner && boss_spawn_used_has(comp)) continue; // already summoned a boss this run
             // Skip already-consumed free interactables (TumbleWeed +0x58 used flag / recent freebies):
             // their CanInteract stays true but Interact() does nothing.
             if (freebie_label(k, nullptr) != nullptr) {
@@ -2315,6 +2335,7 @@ struct Trainer {
             if (better) {
                 best_comp = comp; best_tier = tier; best_q = quality; best_d2 = d2; best_label = label;
                 best_is_free = is_free_fallback;
+                best_is_boss = is_boss_spawner;
             }
         }
 
@@ -2345,10 +2366,12 @@ struct Trainer {
             if (prefer_cur) return;
         }
         last_smart_free = 0;
+        last_smart_boss = 0;
         if (best_comp) {
             if (cur != best_comp)
                 write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best_comp, 8);
             if (best_is_free) last_smart_free = best_comp;
+            if (best_is_boss) last_smart_boss = best_comp;
             smart_interact_count++;
             if (smart_interact_log_budget > 0) {
                 smart_interact_log_budget--;
@@ -2771,6 +2794,8 @@ struct Trainer {
                 smart_scan_ms = 0;
                 smart_scan_radius = 0.0f;
                 last_smart_free = 0;
+                last_smart_boss = 0;
+                boss_spawn_used_n = 0;
             }
         }
     }
@@ -3648,6 +3673,10 @@ static void __fastcall hkTryInteract(void* self, void* method) {
     if (g_trainer.last_smart_free) {
         g_trainer.freebie_recent_add(g_trainer.last_smart_free);
         g_trainer.last_smart_free = 0;
+    }
+    if (g_trainer.last_smart_boss) {
+        g_trainer.boss_spawn_used_add(g_trainer.last_smart_boss);
+        g_trainer.last_smart_boss = 0;
     }
 }
 
