@@ -1109,7 +1109,7 @@ struct Trainer {
             float fv = (float)atof(val);
             if (!strcmp(key, "god_mode")) god_mode = iv != 0;
             else if (!strcmp(key, "speed")) speed = fminf(10.0f, fmaxf(1.0f, fv));
-            else if (!strcmp(key, "interact")) interact = fminf(500.0f, fmaxf(1.0f, fv));
+            else if (!strcmp(key, "interact")) interact = fminf(2000.0f, fmaxf(1.0f, fv));
             else if (!strcmp(key, "pickup")) pickup = fminf(2000.0f, fmaxf(0.0f, fv));
             else if (!strcmp(key, "skip_chests")) skip_chests = iv != 0;
             else if (!strcmp(key, "pause_on_menu")) pause_on_menu = iv != 0;
@@ -1415,7 +1415,7 @@ struct Trainer {
         }
         float tol = fmaxf(0.01f, fabsf(di_written) * 0.002f);
         if (fabsf(cur - di_written) > tol) di_base = cur;
-        float tgt = fminf(di_base * interact, 50000.0f);
+        float tgt = fminf(di_base * interact, 200000.0f);
         float dt = fmaxf(1e-4f, fabsf(tgt) * 1e-6f);
         if (fabsf(cur - tgt) > dt) write_mem(di_addr + Off::DI_RANGE, &tgt, 4);
         di_written = tgt;
@@ -2415,9 +2415,9 @@ struct Trainer {
             bool cur_special = false;
             for (int j = 0; !cur_special && j < special_class_count; j++)
                 if (ck0 == special_klasses[j]) cur_special = true;
-            // Specials (boss spawner / portal / teleporter) are only auto-preferred when we are
-            // actually close (<= 50 units). A far special selected by the game's raw range must
-            // NOT bypass Smart E's collect-everything-first ordering.
+            // Specials (boss spawner / portal / teleporter): ONLY when the GAME's own
+            // currentInteractable is that special (its valid E prompt) and CanInteract passes.
+            // Smart E never picks specials from its own scan.
             if (cur_special) {
                 bool can = true;
                 uintptr_t curk = ck0;
@@ -2425,18 +2425,11 @@ struct Trainer {
                 uintptr_t can_mi = rd<uintptr_t>(curk + Off::DI_VTABLE_CANINTERACT_INFO);
                 if (can_fn && readable(can_fn, 4))
                     can = ((CanInteractFn)can_fn)((void*)cur, (void*)can_mi);
-                void* ctr = can ? ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr) : nullptr;
-                if (ctr) {
-                    float cpos[3] = { 0.0f, 0.0f, 0.0f };
-                    ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
-                    float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
-                    if (dx * dx + dy * dy + dz * dz <= 2500.0f) prefer_cur = true;
-                }
+                if (can) prefer_cur = true;
             }
             if (prefer_cur) {
-                if (cur_special && smart_interact_log_budget > 0) {
-                    smart_interact_log_budget--;
-                    log_line("smart E: keep game-selected special (0x%llx) k=0x%llx close", (unsigned long long)cur, (unsigned long long)ck0);
+                if (cur_special) {
+                    log_line("smart E: keep game-selected special (0x%llx) k=0x%llx", (unsigned long long)cur, (unsigned long long)ck0);
                 }
                 return;
             }
@@ -2464,19 +2457,6 @@ struct Trainer {
             if (chest_klass && ck == chest_klass) {
                 bool afford = ((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)cur, nullptr);
                 if (!afford || rd<uint8_t>(cur + Off::CHEST_OPENING_FIELD) != 0) clear_cur = true;
-            }
-            bool cur_special = false;
-            for (int j = 0; j < special_class_count; j++) if (ck == special_klasses[j]) { cur_special = true; break; }
-            if (cur_special) {
-                bool close = false;
-                void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr);
-                if (ctr) {
-                    float cpos[3] = { 0.0f, 0.0f, 0.0f };
-                    ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
-                    float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
-                    if (dx * dx + dy * dy + dz * dz <= 2500.0f) close = true;
-                }
-                if (!close) clear_cur = true;
             }
             if (clear_cur) {
                 uintptr_t zero = 0;
@@ -3540,8 +3520,8 @@ static void draw_menu() {
     }
     ImGui::SliderFloat("Move speed", &g_trainer.speed, 1.0f, 10.0f, "x%.2f");
     hover_tip("Movement speed multiplier applied to PlayerMovementValues (move speed, max run speed, slide force). 1.0 = natural game speed.");
-    ImGui::SliderFloat("Interact range", &g_trainer.interact, 1.0f, 500.0f, "x%.0f");
-    hover_tip("Multiplier on DetectInteractables range (x1 = natural). Also expands the scan radius of Smart E, auto-collect and auto-open.");
+    ImGui::SliderFloat("Interact range", &g_trainer.interact, 1.0f, 2000.0f, "x%.0f");
+    hover_tip("Multiplier on DetectInteractables range (x1 = natural; up to x2000). Also expands the scan radius of Smart E, auto-collect and auto-open (very large values cost FPS).");
     ImGui::SliderFloat("Pickup radius", &g_trainer.pickup, 0.0f, 2000.0f, "%.0f");
     hover_tip("Forces the pickup radius stat (0x1D) and DetectPickups sphere radius in world units. 0 = game's natural pickup stat.");
 
@@ -3753,9 +3733,23 @@ static void __fastcall hkDIUpdate(void* self, void* method) {
 
 // E pressed: pick the prioritized interactable (free -> affordable paid best quality -> traders)
 // before the game's TryInteract reads currentInteractable (+0x28) and calls virtual Interact.
+static const char* cls_name_of(uintptr_t obj, char* buf, size_t bufsz) {
+    buf[0] = 0;
+    if (!obj || !g_ga || !readable(obj, 0x18)) return "none";
+    uintptr_t k = rd<uintptr_t>(obj);
+    if (!klass_name(k, buf, bufsz) || !buf[0]) return "unknown";
+    return buf;
+}
+
 static void __fastcall hkTryInteract(void* self, void* method) {
+    char cb0[64], cb1[64];
+    uintptr_t cur0 = self ? rd<uintptr_t>((uintptr_t)self + Off::DI_CURRENT_INTERACTABLE) : 0;
+    const char* n0 = cls_name_of(cur0, cb0, sizeof(cb0));
     if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done)
         g_trainer.select_best_interactable(self);
+    uintptr_t cur1 = self ? rd<uintptr_t>((uintptr_t)self + Off::DI_CURRENT_INTERACTABLE) : 0;
+    const char* n1 = cls_name_of(cur1, cb1, sizeof(cb1));
+    log_line("E press: before=%s(0x%llx) after=%s(0x%llx)", n0, (unsigned long long)cur0, n1, (unsigned long long)cur1);
     if (oTryInteract) oTryInteract(self, method);
     if (g_trainer.last_smart_free) {
         g_trainer.freebie_recent_add(g_trainer.last_smart_free);
@@ -4446,6 +4440,52 @@ static void* __fastcall hkMicrowaveGetInteractString(void* self, void* method) {
 // PlayerHealth::PlayerDied(this, mi): called from PlayerHealth::Damage when hp <= 0 and from
 // CheckDead. God mode clamps HP to 1 and suppresses the death instead of patching Damage out:
 // hit/evasion/armor/on-damage events already ran normally before this point.
+static LPVOID g_portal_interact_target = nullptr, g_portal_final_interact_target = nullptr;
+static LPVOID g_boss_final_interact_target = nullptr, g_boss_spawner_interact_target = nullptr;
+static bool (__fastcall* oPortalInteract)(void*, void*) = nullptr;
+static bool (__fastcall* oPortalFinalInteract)(void*, void*) = nullptr;
+static bool (__fastcall* oBossFinalInteract)(void*, void*) = nullptr;
+static bool (__fastcall* oBossSpawnerInteract)(void*, void*) = nullptr;
+
+static void log_finish_context(const char* where) {
+    if (!g_ga) return;
+    uintptr_t mck = rd<uintptr_t>(g_ga + Off::MAP_CONTROLLER_SLOT_RVA);
+    uintptr_t mcst = mck ? rd<uintptr_t>(mck + Off::KLASS_STATIC_FIELDS) : 0;
+    uintptr_t rc = mcst ? rd<uintptr_t>(mcst + 0x30) : 0;
+    uintptr_t challenge = rc ? rd<uintptr_t>(rc + 0x28) : 0;
+    log_line("finish context (%s): RunConfig=%p challenge=%p (%s)", where, (void*)rc, (void*)challenge,
+             challenge ? "NON-NULL: game UploadScore returns early for challenge runs" : "null: normal run upload allowed");
+}
+
+static bool __fastcall hkPortalInteract(void* self, void* method) {
+    log_line("special interact: InteractablePortal::Interact self=0x%llx", (unsigned long long)self);
+    log_finish_context("Portal");
+    bool r = oPortalInteract ? oPortalInteract(self, method) : false;
+    log_line("special interact: InteractablePortal::Interact -> %d", r ? 1 : 0);
+    return r;
+}
+static bool __fastcall hkPortalFinalInteract(void* self, void* method) {
+    log_line("special interact: InteractablePortalFinal::Interact self=0x%llx", (unsigned long long)self);
+    log_finish_context("PortalFinal");
+    bool r = oPortalFinalInteract ? oPortalFinalInteract(self, method) : false;
+    log_line("special interact: InteractablePortalFinal::Interact -> %d", r ? 1 : 0);
+    return r;
+}
+static bool __fastcall hkBossFinalInteract(void* self, void* method) {
+    log_line("special interact: InteractableBossSpawnerFinal::Interact self=0x%llx", (unsigned long long)self);
+    log_finish_context("BossSpawnerFinal");
+    bool r = oBossFinalInteract ? oBossFinalInteract(self, method) : false;
+    log_line("special interact: InteractableBossSpawnerFinal::Interact -> %d", r ? 1 : 0);
+    return r;
+}
+static bool __fastcall hkBossSpawnerInteract(void* self, void* method) {
+    log_line("special interact: InteractableBossSpawner::Interact self=0x%llx", (unsigned long long)self);
+    log_finish_context("BossSpawner");
+    bool r = oBossSpawnerInteract ? oBossSpawnerInteract(self, method) : false;
+    log_line("special interact: InteractableBossSpawner::Interact -> %d", r ? 1 : 0);
+    return r;
+}
+
 static void __fastcall hkPlayerHealthDied(void* self, void* method) {
     if (self && g_ga && g_guard_ok && g_trainer.god_mode) {
         wr_raw<int>((uintptr_t)self + Off::PH_HP, 1);
@@ -4481,6 +4521,10 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_microwaveinteractstr_target) MH_DisableHook(g_microwaveinteractstr_target);
     if (g_canshow_target) MH_DisableHook(g_canshow_target);
     if (g_playerdied_target) MH_DisableHook(g_playerdied_target);
+    if (g_portal_interact_target) MH_DisableHook(g_portal_interact_target);
+    if (g_portal_final_interact_target) MH_DisableHook(g_portal_final_interact_target);
+    if (g_boss_final_interact_target) MH_DisableHook(g_boss_final_interact_target);
+    if (g_boss_spawner_interact_target) MH_DisableHook(g_boss_spawner_interact_target);
     if (g_veh_handle) { RemoveVectoredExceptionHandler(g_veh_handle); g_veh_handle = nullptr; }
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
@@ -4585,13 +4629,22 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s21 = MH_CreateHook(g_canshow_target, (LPVOID)&hkCanShowScore, (LPVOID*)&oCanShowScore);
     g_playerdied_target = (LPVOID)(g_ga + Off::PH_PLAYERDIED_RVA);
     MH_STATUS s22 = MH_CreateHook(g_playerdied_target, (LPVOID)&hkPlayerHealthDied, (LPVOID*)&oPlayerDied);
+    g_portal_interact_target = (LPVOID)(g_ga + Off::PORTAL_INTERACT_RVA);
+    MH_STATUS s23 = MH_CreateHook(g_portal_interact_target, (LPVOID)&hkPortalInteract, (LPVOID*)&oPortalInteract);
+    g_portal_final_interact_target = (LPVOID)(g_ga + Off::PORTAL_FINAL_INTERACT_RVA);
+    MH_STATUS s24 = MH_CreateHook(g_portal_final_interact_target, (LPVOID)&hkPortalFinalInteract, (LPVOID*)&oPortalFinalInteract);
+    g_boss_final_interact_target = (LPVOID)(g_ga + Off::BOSS_FINAL_INTERACT_RVA);
+    MH_STATUS s25 = MH_CreateHook(g_boss_final_interact_target, (LPVOID)&hkBossFinalInteract, (LPVOID*)&oBossFinalInteract);
+    g_boss_spawner_interact_target = (LPVOID)(g_ga + Off::BOSS_SPAWNER_INTERACT_RVA);
+    MH_STATUS s26 = MH_CreateHook(g_boss_spawner_interact_target, (LPVOID)&hkBossSpawnerInteract, (LPVOID*)&oBossSpawnerInteract);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
     log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
              (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
-        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s4 != MH_OK) {
+        s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s23 != MH_OK || s24 != MH_OK ||
+        s25 != MH_OK || s26 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();

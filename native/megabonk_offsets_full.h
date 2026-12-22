@@ -34,7 +34,14 @@ constexpr uintptr_t PH_HP     = 0x10;
 constexpr uintptr_t PH_MAX_HP = 0x14;
 constexpr uintptr_t DAMAGE_RVA = 0x428220;
 constexpr uintptr_t PH_KILLPLAYER_RVA = 0x428DB0; // PlayerHealth::KillPlayer (sets hp=0 then PlayerDied)
-constexpr uintptr_t PH_PLAYERDIED_RVA = 0x429A40; // PlayerHealth::PlayerDied(this, mi) - hookable death gate   // PlayerHealth::Damage (prologue 40 53 56 57 48 83 EC 50)
+constexpr uintptr_t PH_PLAYERDIED_RVA = 0x429A40; // PlayerHealth::PlayerDied(this, mi) - hookable death gate
+
+// Progression interactables (log-only hooks so E presses on portals/boss spawners are traceable)
+constexpr uintptr_t PORTAL_INTERACT_RVA           = 0x4CCDB0; // InteractablePortal::Interact
+constexpr uintptr_t PORTAL_FINAL_INTERACT_RVA     = 0x4CCA20; // InteractablePortalFinal::Interact
+constexpr uintptr_t BOSS_FINAL_INTERACT_RVA       = 0x4C5210; // InteractableBossSpawnerFinal::Interact
+constexpr uintptr_t BOSS_SPAWNER_INTERACT_RVA     = 0x4C5670; // InteractableBossSpawner::Interact
+constexpr uintptr_t MAP_CONTROLLER_SLOT_RVA       = 0x2F58E08; // MapController class slot (RunConfig at static+0x30)   // PlayerHealth::Damage (prologue 40 53 56 57 48 83 EC 50)
 
 // DetectInteractables
 constexpr uintptr_t DI_CACHED_PTR           = 0x10;
