@@ -2368,9 +2368,16 @@ struct Trainer {
                     int rarity = rd<int>(comp + Off::MICROWAVE_RARITY_FIELD);
                     if (rarity < 0 || rarity > 4) rarity = 0;
                     tier = 1; quality = rarity; label = "microwave";
-                } else {
+                } else if (freebie_label(k, nullptr) != nullptr) {
+                    // Only known safe freebie classes (pots, bananarang, shrines magnet/Moai,
+                    // tumbleweed, gift, boombox, keys, unlock, cage). Unknown BaseInteractables
+                    // (ShrineCursed/Challenge/Greed, status containers, ...) may fire hidden
+                    // events or open menus; never force-select them from Smart E - leave them
+                    // to the game's own valid E prompt.
                     tier = 0; quality = 0; label = "free";
                     is_free_fallback = true;
+                } else {
+                    continue;
                 }
             }
 
@@ -2426,7 +2433,13 @@ struct Trainer {
                     if (dx * dx + dy * dy + dz * dz <= 2500.0f) prefer_cur = true;
                 }
             }
-            if (prefer_cur) return;
+            if (prefer_cur) {
+                if (cur_special && smart_interact_log_budget > 0) {
+                    smart_interact_log_budget--;
+                    log_line("smart E: keep game-selected special (0x%llx) k=0x%llx close", (unsigned long long)cur, (unsigned long long)ck0);
+                }
+                return;
+            }
         }
         last_smart_free = 0;
         last_smart_boss = 0;
