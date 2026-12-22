@@ -142,6 +142,13 @@ static inline T rd(uintptr_t a) {
     return v;
 }
 
+// Direct volatile access for hot paths on game pointers already validated by the engine/hook
+// (no VirtualQuery/VirtualProtect syscalls per access).
+template <typename T>
+static inline T rd_raw(uintptr_t a) { return *(volatile T*)a; }
+template <typename T>
+static inline void wr_raw(uintptr_t a, T v) { *(volatile T*)a = v; }
+
 // ---------------------------------------------------------------------------
 // Crash diagnostics: first-chance VEH that appends registers + stack return
 // addresses into the overlay log once, then lets the exception continue.
@@ -755,11 +762,6 @@ static DWORD WINAPI scanner_thread(LPVOID) {
         bool want_oc = InterlockedCompareExchange(&g_auto_freebies_on, 0, 0) != 0;
         bool want_cs = InterlockedCompareExchange(&g_shrine_charge_on, 0, 0) != 0;
         if (want_oc || want_cs) {
-            uint64_t now = GetTickCount64();
-            int oc_n = 0, cs_n = 0;
-            AcquireSRWLockShared(&g_oc_lock);
-            oc_n = g_oc_cand_count; cs_n = g_cs_cand_count;
-            ReleaseSRWLockShared(&g_oc_lock);
             // Awake hooks register new instances. Run the expensive fallback heap sweep at most
             // ONCE per run: repeating it every 15s while a category is empty caused 2+ second
             // full-heap stalls during gameplay (OpenChest candidates can legitimately stay 0
@@ -1262,7 +1264,7 @@ struct Trainer {
                     if (write_mem(pa, "\xC3", 1, true)) damage_patched = true;
                 } else damage_patched = true;
             }
-            if (mx > 0 && hp != mx) write_mem(ph_addr + Off::PH_HP, &mx, 4);
+            if (mx > 0 && hp != mx) wr_raw<int>(ph_addr + Off::PH_HP, mx);
         } else {
             unpatch_damage();
         }
@@ -1643,7 +1645,7 @@ struct Trainer {
     // Interact on whitelisted free classes. Main thread only.
     void auto_freebies_scan(void* di_self, uint64_t now) {
         if (!auto_freebies || !di_self || !g_ga) return;
-        if (now - last_freebie_scan < 400) return;
+        if (now - last_freebie_scan < 650) return;
         last_freebie_scan = now;
         double t_scan0 = qpc_ms(), t_cls = 0, t_ovl = 0;
         static uint64_t diag_last = 0;
@@ -2603,52 +2605,47 @@ struct Trainer {
 
     // Spoofer: keep Potato.flags clear in live memory so the run never accumulates cheat flags.
     void apply_spoofer() {
-        if (!potato_static) return; // spoofer is mandatory / always ON
-        if (!readable(potato_static + 0x70, 4)) return;
-        int fl = rd<int>(potato_static + Off::POTATO_FLAGS);
-        if (fl != 0) {
-            int z = 0;
-            write_mem(potato_static + Off::POTATO_FLAGS, &z, 4);
-        }
-        // Live counter shaping (every main tick): keep Potato damage / kills-per-minute buckets
-        // under 90% of the game's own thresholds so the validator never sets Damage /
-        // KillsPerMinute flags during play.
-        {
-            float dcaps[4] = {
-                rd<float>(potato_static + Off::POTATO_DMG_MIN1_MAX), rd<float>(potato_static + Off::POTATO_DMG_MIN2_MAX),
-                rd<float>(potato_static + Off::POTATO_DMG_MIN5_MAX), rd<float>(potato_static + Off::POTATO_DMG_MIN10_MAX) };
-            for (int i = 0; i < 4; i++) {
-                if (dcaps[i] > 0.0f) {
-                    float lim = dcaps[i] * 0.9f;
-                    uintptr_t a = potato_static + 0x10 + (uintptr_t)i * 4;
-                    float v = rd<float>(a);
-                    if (v > lim) write_mem(a, &lim, 4);
-                }
-            }
-            int mk[4] = {
-                rd<int>(potato_static + Off::POTATO_MAXKILLS1), rd<int>(potato_static + Off::POTATO_MAXKILLS2),
-                rd<int>(potato_static + Off::POTATO_MAXKILLS5), rd<int>(potato_static + Off::POTATO_MAXKILLS10) };
-            for (int i = 0; i < 4; i++) {
-                if (mk[i] > 0) {
-                    int lim = (int)((long long)mk[i] * 9 / 10);
-                    uintptr_t a = potato_static + 0x30 + (uintptr_t)i * 4;
-                    int v = rd<int>(a);
-                    if (v > lim) write_mem(a, &lim, 4);
-                }
+        uintptr_t ps = potato_static;
+        if (!ps) return; // spoofer is mandatory / always ON
+        // Ultra-cheap flag clear every tick (direct memory, no syscalls).
+        if (rd_raw<int>(ps + Off::POTATO_FLAGS) != 0) wr_raw<int>(ps + Off::POTATO_FLAGS, 0);
+        // Heavy shaping (buckets, collision time, gold sync) at 10 Hz; enough for the game's
+        // cumulative validators and far cheaper than VirtualQuery/VirtualProtect every frame.
+        static uint64_t last_shape = 0;
+        uint64_t now = GetTickCount64();
+        if (now - last_shape < 100) return;
+        last_shape = now;
+        if (rd_raw<uint32_t>(ps + Off::POTATO_IS_RUNNING) == 0) return;
+        float dcaps[4] = {
+            rd_raw<float>(ps + Off::POTATO_DMG_MIN1_MAX), rd_raw<float>(ps + Off::POTATO_DMG_MIN2_MAX),
+            rd_raw<float>(ps + Off::POTATO_DMG_MIN5_MAX), rd_raw<float>(ps + Off::POTATO_DMG_MIN10_MAX) };
+        for (int i = 0; i < 4; i++) {
+            if (dcaps[i] > 0.0f) {
+                float lim = dcaps[i] * 0.9f;
+                uintptr_t a = ps + 0x10 + (uintptr_t)i * 4;
+                if (rd_raw<float>(a) > lim) wr_raw<float>(a, lim);
             }
         }
-        // Keep lastCollisionTime fresh so CheckCollision never flags 60s without enemy contact
-        // (noclip + no-touch play would otherwise set the Collision bit).
+        int mk[4] = {
+            rd_raw<int>(ps + Off::POTATO_MAXKILLS1), rd_raw<int>(ps + Off::POTATO_MAXKILLS2),
+            rd_raw<int>(ps + Off::POTATO_MAXKILLS5), rd_raw<int>(ps + Off::POTATO_MAXKILLS10) };
+        for (int i = 0; i < 4; i++) {
+            if (mk[i] > 0) {
+                int lim = (int)((long long)mk[i] * 9 / 10);
+                uintptr_t a = ps + 0x30 + (uintptr_t)i * 4;
+                if (rd_raw<int>(a) > lim) wr_raw<int>(a, lim);
+            }
+        }
+        // Keep lastCollisionTime fresh so CheckCollision never flags 60s without enemy contact.
         if (!my_time_static) {
-            uintptr_t mk = resolve_class(Off::SLOT_MY_TIME, "MyTime");
-            if (mk) my_time_static = rd<uintptr_t>(mk + Off::KLASS_STATIC_FIELDS);
+            uintptr_t mkcls = resolve_class(Off::SLOT_MY_TIME, "MyTime");
+            if (mkcls) my_time_static = rd<uintptr_t>(mkcls + Off::KLASS_STATIC_FIELDS);
         }
         if (my_time_static) {
-            float t = rd<float>(my_time_static + Off::MYTIME_TIME_FIELD);
-            if (t >= 0.0f && t < 1e9f) write_mem(potato_static + 0x00, &t, 4);
+            float t = rd_raw<float>(my_time_static + Off::MYTIME_TIME_FIELD);
+            if (t >= 0.0f && t < 1e9f) wr_raw<float>(ps + 0x00, t);
         }
-        // Keep lastGoldCount synced with current gold so VerifyGold never sees a >10% gold jump
-        // (perma Stonks gold per kill / free chests).
+        // Keep lastGoldCount synced with current gold so VerifyGold never sees a >10% gold jump.
         uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
         char nm[64];
         if (mpk && klass_name(mpk, nm, sizeof(nm)) && strcmp(nm, "MyPlayer") == 0) {
@@ -2656,11 +2653,8 @@ struct Trainer {
             uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
             uintptr_t inv = mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
             if (inv) {
-                float gold = rd<float>(inv + Off::PLAYER_INV_GOLD_OFF);
-                if (gold >= 0.0f && gold < 1e9f) {
-                    int gi = (int)gold;
-                    write_mem(potato_static + 0x68, &gi, 4);
-                }
+                float gold = rd_raw<float>(inv + Off::PLAYER_INV_GOLD_OFF);
+                if (gold >= 0.0f && gold < 1e9f) wr_raw<int>(ps + 0x68, (int)gold);
             }
         }
     }
@@ -3581,23 +3575,30 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
         return;
     }
     float steps_f = g_trainer.damage_mult;
+    // Damage boost off (0 = natural damage): hot path is just the original call + 2-instruction
+    // spoofer flag check. Massive-kill AoE calls Enemy::Damage thousands of times per second.
+    if (steps_f <= 0.0001f) {
+        if (oEnemyDamage) oEnemyDamage(self, container, method);
+        spoof_clear_flags_fast();
+        return;
+    }
     bool wrote = false;
     float orig = 0.0f;
-    if (container && self && readable((uintptr_t)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD, 4)) {
-        orig = *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD);
+    if (container && self) {
+        orig = *(volatile float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD);
         if (orig > 0.0f && orig < 1e30f) {
             g_trainer.dmg_hits++;
             float extra = 1.0f;
-            if (rd<uint32_t>((uintptr_t)self + Off::ENEMY_FLAGS_FIELD) & 1u) {
+            if (rd_raw<uint32_t>((uintptr_t)self + Off::ENEMY_FLAGS_FIELD) & 1u) {
                 typedef float (__fastcall* GetStatFn)(int, void*);
                 float st = ((GetStatFn)(g_ga + Off::PICKUP_GETSTAT_RVA))(0x17, nullptr);
                 if (st > 0.01f && st < 1000.0f) extra *= st;
             }
-            float red = rd<float>((uintptr_t)self + Off::ENEMY_DMG_REDUCTION_FIELD);
-            uint32_t cflags = rd<uint32_t>((uintptr_t)container + Off::DAMAGE_CONTAINER_FLAGS_FIELD);
+            float red = rd_raw<float>((uintptr_t)self + Off::ENEMY_DMG_REDUCTION_FIELD);
+            uint32_t cflags = rd_raw<uint32_t>((uintptr_t)container + Off::DAMAGE_CONTAINER_FLAGS_FIELD);
             if (red > 0.0f && red < 0.999f && (cflags & 5u) != 5u) extra *= (1.0f - red);
 
-            float hp = rd<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
+            float hp = rd_raw<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
             int steps = (int)lroundf(steps_f);
             if (steps < 0) steps = 0;
             if (steps > 10000) steps = 10000;
@@ -3651,8 +3652,7 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
                     if (n >= 2 && n <= 16) {
                         int done_hits = 0;
                         for (int h = 0; h < n; h++) {
-                            if (!readable((uintptr_t)self + Off::ENEMY_HP_FIELD, 4)) break;
-                            float hp_now = rd<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
+                            float hp_now = rd_raw<float>((uintptr_t)self + Off::ENEMY_HP_FIELD);
                             if (!(hp_now > 0.0f)) break;
                             float need_f = (hp_now * 1.02f) / (orig * extra);
                             float use_f = need_f > 2.0f ? 2.0f : need_f;
@@ -3674,13 +3674,13 @@ static void __fastcall hkEnemyDamage(void* self, void* container, void* method) 
                 }
             }
             if (desired != orig) {
-                *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = desired;
+                *(volatile float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = desired;
                 wrote = true;
             }
         }
     }
     if (oEnemyDamage) oEnemyDamage(self, container, method);
-    if (wrote) *(float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
+    if (wrote) *(volatile float*)((char*)container + Off::DAMAGE_CONTAINER_DAMAGE_FIELD) = orig;
     spoof_clear_flags_fast();
 }
 
@@ -3691,8 +3691,7 @@ static void __fastcall hkMovementTick(void* self, void* method) {
     if (g_ga && g_guard_ok && self && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done) {
         if (g_trainer.bunnyhop && (GetAsyncKeyState(VK_SPACE) & 0x8000) &&
             rd<uint8_t>((uintptr_t)self + Off::PM_GROUNDED_FIELD) != 0) {
-            uint8_t one = 1;
-            write_mem((uintptr_t)self + Off::PM_JUMP_INPUT_FIELD, &one, 1);
+            wr_raw<uint8_t>((uintptr_t)self + Off::PM_JUMP_INPUT_FIELD, 1);
         }
     }
     if (oMovementTick) oMovementTick(self, method);
@@ -3796,31 +3795,33 @@ static bool spoof_ret_in(uintptr_t ret, const uint32_t* list, int n) {
 
 static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
     if (g_ga && g_guard_ok) {
-        uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
         // UploadScore's 15 stat reads must always see natural values (never slider overrides).
         static const uint32_t kUploadRets[15] = {
             0x3E3113, 0x3E313F, 0x3E3163, 0x3E3187, 0x3E31A8, 0x3E31C8, 0x3E31EC, 0x3E3210,
             0x3E3234, 0x3E3258, 0x3E327C, 0x3E32A0, 0x3E32C4, 0x3E32E4, 0x3E3308 };
-        bool upload_stat_read = spoof_ret_in(ret, kUploadRets, 15);
-        if (!upload_stat_read && !InterlockedCompareExchange(&g_spoof_natural_stat_ctx, 0, 0)) {
-            float ov = 0.0f; int hit = 0;
-            switch (stat) {
-                // Round to whole percent / integer projectile count so runtime matches the
-                // "%.0f%%"/"%.0f" UI labels and the game's own stat-0x10 integer rounding.
-                case 0x0C: if (g_trainer.stat_dmg_pct > 0.5f) { ov = roundf(g_trainer.stat_dmg_pct) * 0.01f; hit = 1; } break;
-                case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = roundf(g_trainer.stat_aspd_pct) * 0.01f; hit = 1; } break;
-                case 0x12: if (g_trainer.stat_crit_pct > 0.5f) { ov = roundf(g_trainer.stat_crit_pct) * 0.01f; hit = 1; } break;
-                case 0x13: if (g_trainer.stat_critdmg_pct > 0.5f) { ov = roundf(g_trainer.stat_critdmg_pct) * 0.01f; hit = 1; } break;
-                case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = roundf(g_trainer.stat_movespd_pct) * 0.01f; hit = 1; } break;
-                case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = roundf(g_trainer.stat_lifesteal_pct) * 0.01f; hit = 1; } break;
-                case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = roundf(g_trainer.stat_xp_pct) * 0.01f; hit = 1; } break;
-                case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = roundf(g_trainer.stat_gold_pct) * 0.01f; hit = 1; } break;
-                case 0x10: if (g_trainer.stat_proj > 0.5f) { ov = (float)lroundf(g_trainer.stat_proj); hit = 1; } break;
-                default: break;
-            }
-            if (hit) return ov;
+        float ov = 0.0f;
+        bool slider = false;
+        switch (stat) {
+            // Round to whole percent / integer projectile count (matches UI labels + game rounding).
+            case 0x0C: if (g_trainer.stat_dmg_pct > 0.5f) { ov = roundf(g_trainer.stat_dmg_pct) * 0.01f; slider = true; } break;
+            case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = roundf(g_trainer.stat_aspd_pct) * 0.01f; slider = true; } break;
+            case 0x12: if (g_trainer.stat_crit_pct > 0.5f) { ov = roundf(g_trainer.stat_crit_pct) * 0.01f; slider = true; } break;
+            case 0x13: if (g_trainer.stat_critdmg_pct > 0.5f) { ov = roundf(g_trainer.stat_critdmg_pct) * 0.01f; slider = true; } break;
+            case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = roundf(g_trainer.stat_movespd_pct) * 0.01f; slider = true; } break;
+            case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = roundf(g_trainer.stat_lifesteal_pct) * 0.01f; slider = true; } break;
+            case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = roundf(g_trainer.stat_xp_pct) * 0.01f; slider = true; } break;
+            case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = roundf(g_trainer.stat_gold_pct) * 0.01f; slider = true; } break;
+            case 0x10: if (g_trainer.stat_proj > 0.5f) { ov = (float)lroundf(g_trainer.stat_proj); slider = true; } break;
+            default: break;
         }
-        if (stat == Off::ESTAT_DIFFICULTY_ID && g_trainer.enemy_difficulty > 0.5f) {
+        if (slider) {
+            if (!InterlockedCompareExchange(&g_spoof_natural_stat_ctx, 0, 0)) {
+                uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
+                bool upload_read = (ret >= 0x3E3100 && ret <= 0x3E3320) && spoof_ret_in(ret, kUploadRets, 15);
+                if (!upload_read) return ov;
+            }
+        } else if (stat == Off::ESTAT_DIFFICULTY_ID && g_trainer.enemy_difficulty > 0.5f) {
+            uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
             static const uint32_t kDiffRet[] = {
                 0x41B3BC, // EnemyStats::GetDamage
                 0x41B7F2, // EnemyStats::GetHp
@@ -3835,6 +3836,7 @@ static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
             };
             if (spoof_ret_in(ret, kDiffRet, 10)) return g_trainer.enemy_difficulty * 0.01f;
         } else if (stat == Off::ESTAT_LUCK_ID && g_trainer.luck > 0.5f) {
+            uintptr_t ret = (uintptr_t)__builtin_return_address(0) - g_ga;
             static const uint32_t kLuckRet[] = {
                 0x4207BC, // InventoryUtility::GetRandomItemsMoai
                 0x420D70, // InventoryUtility::GetRandomItemsShadyGuy
@@ -4034,13 +4036,9 @@ static bool spoof_verify_hash(int score, int* d) {
 }
 
 static void spoof_clear_flags_fast() {
-    if (!g_trainer.potato_static) return; // spoofer always ON
-    if (!readable(g_trainer.potato_static + Off::POTATO_FLAGS, 4)) return;
-    int fl = rd<int>(g_trainer.potato_static + Off::POTATO_FLAGS);
-    if (fl != 0) {
-        int z = 0;
-        write_mem(g_trainer.potato_static + Off::POTATO_FLAGS, &z, 4);
-    }
+    uintptr_t ps = g_trainer.potato_static;
+    if (!ps) return; // spoofer always ON
+    if (rd_raw<int>(ps + Off::POTATO_FLAGS) != 0) wr_raw<int>(ps + Off::POTATO_FLAGS, 0);
 }
 
 static void read_il2cpp_string_ascii(void* s, char* out, size_t maxn) {
