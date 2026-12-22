@@ -953,6 +953,13 @@ struct Trainer {
     int stonks_refreshes = 0;
     int stonks_log_budget = 10;
 
+    // Smart E shares the latest OverlapSphere collider list from auto_freebies_scan so pressing
+    // E does not pay another 10-18ms physics query; consumed free targets are tracked.
+    std::vector<uintptr_t> smart_scan_cols;
+    uint64_t smart_scan_ms = 0;
+    float smart_scan_radius = 0.0f;
+    uintptr_t last_smart_free = 0;
+
     // instances
     uintptr_t pm_inst = 0, mv_addr = 0, ph_addr = 0, di_addr = 0, dp_addr = 0;
     LONG last_run_gen = 0;
@@ -1724,6 +1731,13 @@ struct Trainer {
         SIZE_T cols_got = 0;
         if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), arr_bytes, &cols_got) ||
             cols_got < arr_bytes) return;
+        // Share this collider snapshot with Smart E (pressing E no longer repeats OverlapSphere).
+        {
+            int share_n = len > 8192 ? 8192 : len;
+            smart_scan_cols.assign(cols.begin(), cols.begin() + share_n);
+            smart_scan_ms = now;
+            smart_scan_radius = radius;
+        }
 
         int done = 0, pots_done = 0, base_n = 0, free_n = 0, cache_hits = 0, cache_miss = 0;
         for (int i = 0; i < len && done < 16; i++) {
@@ -1769,9 +1783,10 @@ struct Trainer {
 
             g_fb_cache_col[h] = col;
             g_fb_cache_ts[h] = now;
-            freebie_recent_add(comp);
             bool interacted = ((InteractFn)fn)((void*)comp, (void*)info);
             notify_interact(comp, interacted);
+            if (!interacted) continue; // e.g. already-consumed one-shot (TumbleWeed): retry later, don't blacklist
+            freebie_recent_add(comp);
             if (is_pot) pots_done++;
             done++;
             freebies_collected++;
@@ -2125,6 +2140,7 @@ struct Trainer {
                 uintptr_t k = il2cpp_class("", nm);
                 if (k && special_class_count < 16) special_klasses[special_class_count++] = k;
             }
+            resolve_freebie_classes();
             log_line("smart E: classes resolved: menu=%d special=%d", menu_class_count, special_class_count);
         }
 
@@ -2157,18 +2173,27 @@ struct Trainer {
         float ppos[3] = { 0.0f, 0.0f, 0.0f };
         ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(ppos, tr, nullptr);
 
-        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
-        if (!arr || !readable(arr + 0x18, 4)) return;
-        int len = rd<int>(arr + 0x18);
-        if (len <= 0 || len > 50000) return;
-        int ncols = len > 8192 ? 8192 : len;
-        size_t cols_bytes = (size_t)ncols * 8;
-        if (!readable(arr + 0x20, cols_bytes)) return;
-        std::vector<uintptr_t> cols((size_t)ncols);
-        SIZE_T cols_got = 0;
-        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), cols_bytes, &cols_got) ||
-            cols_got < cols_bytes) return;
         uint64_t scan_now = GetTickCount64();
+        std::vector<uintptr_t> cols;
+        if (!smart_scan_cols.empty() && scan_now - smart_scan_ms <= 1200 &&
+            fabsf(smart_scan_radius - radius) < 1.0f) {
+            cols = smart_scan_cols;
+        } else {
+            uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
+            if (!arr || !readable(arr + 0x18, 4)) return;
+            int len = rd<int>(arr + 0x18);
+            if (len <= 0 || len > 50000) return;
+            int ncols = len > 8192 ? 8192 : len;
+            size_t cols_bytes = (size_t)ncols * 8;
+            if (!readable(arr + 0x20, cols_bytes)) return;
+            cols.resize((size_t)ncols);
+            SIZE_T cols_got = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), cols_bytes, &cols_got) ||
+                cols_got < cols_bytes) return;
+        }
+        int ncols = (int)cols.size();
+        if (ncols <= 0) return;
+        float r2 = radius * radius;
 
         // player gold (for paid microwave affordability)
         float gold = -1.0f;
@@ -2187,6 +2212,7 @@ struct Trainer {
         int best_tier = 99, best_q = -1;
         float best_d2 = 1e30f;
         const char* best_label = "";
+        bool best_is_free = false;
 
         for (int i = 0; i < ncols; i++) {
             uintptr_t col = cols[i];
@@ -2208,6 +2234,13 @@ struct Trainer {
             uintptr_t k = rd<uintptr_t>(comp);
             int tier = 0, quality = 0;
             const char* label = "free";
+            bool is_free_fallback = false;
+            // Skip already-consumed free interactables (TumbleWeed +0x58 used flag / recent freebies):
+            // their CanInteract stays true but Interact() does nothing.
+            if (freebie_label(k, nullptr) != nullptr) {
+                if (freebie_recent_has(comp)) continue;
+                if (fb_tumble && k == fb_tumble && rd<uint8_t>(comp + 0x58) != 0) continue;
+            }
             bool is_chest = chest_klass && k == chest_klass;
             bool is_trader = shady_klass && k == shady_klass;
             bool is_microwave = microwave_klass && k == microwave_klass;
@@ -2256,6 +2289,7 @@ struct Trainer {
                     tier = 1; quality = rarity; label = "microwave";
                 } else {
                     tier = 0; quality = 0; label = "free";
+                    is_free_fallback = true;
                 }
             }
 
@@ -2266,6 +2300,7 @@ struct Trainer {
             ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
             float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
             float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > r2 + 1.0f) continue; // cached snapshot may predate recent player movement
             if (is_special) {
                 if (d2 <= 2500.0f) { tier = -1; quality = 1; label = "special_close"; }
                 else { tier = 4; quality = 0; label = "special_last"; }
@@ -2279,6 +2314,7 @@ struct Trainer {
             }
             if (better) {
                 best_comp = comp; best_tier = tier; best_q = quality; best_d2 = d2; best_label = label;
+                best_is_free = is_free_fallback;
             }
         }
 
@@ -2308,9 +2344,11 @@ struct Trainer {
             }
             if (prefer_cur) return;
         }
+        last_smart_free = 0;
         if (best_comp) {
             if (cur != best_comp)
                 write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best_comp, 8);
+            if (best_is_free) last_smart_free = best_comp;
             smart_interact_count++;
             if (smart_interact_log_budget > 0) {
                 smart_interact_log_budget--;
@@ -2729,6 +2767,10 @@ struct Trainer {
                 memset(g_chest_cache_ts, 0, sizeof(g_chest_cache_ts));
                 memset(g_noint_cache_col, 0, sizeof(g_noint_cache_col));
                 memset(g_noint_cache_ts, 0, sizeof(g_noint_cache_ts));
+                smart_scan_cols.clear();
+                smart_scan_ms = 0;
+                smart_scan_radius = 0.0f;
+                last_smart_free = 0;
             }
         }
     }
@@ -3603,6 +3645,10 @@ static void __fastcall hkTryInteract(void* self, void* method) {
     if (g_ga && g_guard_ok && !InterlockedCompareExchange(&g_unload_requested, 0, 0) && !g_render_done)
         g_trainer.select_best_interactable(self);
     if (oTryInteract) oTryInteract(self, method);
+    if (g_trainer.last_smart_free) {
+        g_trainer.freebie_recent_add(g_trainer.last_smart_free);
+        g_trainer.last_smart_free = 0;
+    }
 }
 
 // Enemy::Damage(self, DamageContainer*): raise DamageContainer.damage (+0x1c) by the smallest
