@@ -2349,12 +2349,14 @@ struct Trainer {
                 for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
                 for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; special_idx = j; break; }
                 if (is_special) {
-                    // Boss spawners / portals (teleporters) / progression triggers are only handled
-                    // when the player is physically close (<= 50 units, close special tier below).
-                    // Never fire them remotely across a huge interact radius: that teleported the
-                    // player to the next stage before summoning/beating the boss.
-                    tier = 0; quality = 0;
-                    label = (special_idx >= 0 && special_names[special_idx]) ? special_names[special_idx] : "special";
+                    // NEVER force-select boss spawners / portals / progression triggers from our
+                    // own scan. The game has hidden validity rules (done/alive/stage state) that
+                    // CanInteract does not expose; selecting them directly bypassed the game's E
+                    // prompt (double-summoned bosses / teleported before boss kill). They are only
+                    // honored below when the GAME's own currentInteractable is that special and
+                    // the player is physically close.
+                    if (special_idx >= 0) continue;
+                    continue;
                 } else if (is_trader) {
                     tier = 3; quality = 0; label = "trader";
                 } else if (is_menu) {
@@ -2380,10 +2382,6 @@ struct Trainer {
             float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
             float d2 = dx * dx + dy * dy + dz * dz;
             if (d2 > r2 + 1.0f) continue; // cached snapshot may predate recent player movement
-            if (is_special) {
-                if (d2 > 2500.0f) continue; // close-only (<= 50 units): works as game intended, no remote transitions
-                tier = -1; quality = 1;
-            }
             bool better = false;
             if (!best_comp) better = true;
             else if (tier < best_tier) better = true;
@@ -2414,7 +2412,13 @@ struct Trainer {
             // actually close (<= 50 units). A far special selected by the game's raw range must
             // NOT bypass Smart E's collect-everything-first ordering.
             if (cur_special) {
-                void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr);
+                bool can = true;
+                uintptr_t curk = ck0;
+                uintptr_t can_fn = rd<uintptr_t>(curk + Off::DI_VTABLE_CANINTERACT_PTR);
+                uintptr_t can_mi = rd<uintptr_t>(curk + Off::DI_VTABLE_CANINTERACT_INFO);
+                if (can_fn && readable(can_fn, 4))
+                    can = ((CanInteractFn)can_fn)((void*)cur, (void*)can_mi);
+                void* ctr = can ? ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr) : nullptr;
                 if (ctr) {
                     float cpos[3] = { 0.0f, 0.0f, 0.0f };
                     ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
