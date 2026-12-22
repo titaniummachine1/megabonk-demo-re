@@ -587,6 +587,8 @@ static uintptr_t g_fb_cache_col[16384] = {};
 static uint64_t  g_fb_cache_ts[16384] = {};
 static uintptr_t g_chest_cache_col[16384] = {};
 static uint64_t  g_chest_cache_ts[16384] = {};
+static uintptr_t g_noint_cache_col[16384] = {}; // colliders with no BaseInteractable (skip in Smart E)
+static uint64_t  g_noint_cache_ts[16384] = {};
 static int g_oc_rr = 0, g_cs_rr = 0;
 
 // Add a candidate pointer to a fixed list under g_oc_lock: dedupe, append until full, then
@@ -1741,7 +1743,11 @@ struct Trainer {
             uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
             if (!go || !readable(go + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(go + Off::OBJ_CACHED_PTR)) continue;
             uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
-            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) { g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now; continue; }
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) {
+                g_fb_cache_col[h] = col; g_fb_cache_ts[h] = now;
+                g_noint_cache_col[h] = col; g_noint_cache_ts[h] = now;
+                continue;
+            }
             base_n++;
             uintptr_t k = rd<uintptr_t>(comp);
             bool is_pot = false;
@@ -2155,6 +2161,14 @@ struct Trainer {
         if (!arr || !readable(arr + 0x18, 4)) return;
         int len = rd<int>(arr + 0x18);
         if (len <= 0 || len > 50000) return;
+        int ncols = len > 8192 ? 8192 : len;
+        size_t cols_bytes = (size_t)ncols * 8;
+        if (!readable(arr + 0x20, cols_bytes)) return;
+        std::vector<uintptr_t> cols((size_t)ncols);
+        SIZE_T cols_got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), cols_bytes, &cols_got) ||
+            cols_got < cols_bytes) return;
+        uint64_t scan_now = GetTickCount64();
 
         // player gold (for paid microwave affordability)
         float gold = -1.0f;
@@ -2174,13 +2188,21 @@ struct Trainer {
         float best_d2 = 1e30f;
         const char* best_label = "";
 
-        for (int i = 0; i < len && i < 4096; i++) {
-            uintptr_t col = rd<uintptr_t>(arr + 0x20 + (size_t)i * 8);
+        for (int i = 0; i < ncols; i++) {
+            uintptr_t col = cols[i];
             if (!col) continue;
+            // Skip colliders already known to have no BaseInteractable component (enemies,
+            // projectiles, pickups, props...) - huge interact radius returns 600+ colliders.
+            uint32_t nh = (uint32_t)(((col >> 4) * 2654435761u) >> 18) & 16383u;
+            uint32_t nj = (uint32_t)(((col >> 4) * 2246822519u) >> 18) & 0x3FFFu;
+            if (g_noint_cache_col[nh] == col && scan_now - g_noint_cache_ts[nh] < 8000u + nj) continue;
             uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
             if (!go) continue;
             uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
-            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) continue;
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) {
+                g_noint_cache_col[nh] = col; g_noint_cache_ts[nh] = scan_now;
+                continue;
+            }
             if (unity_obj_dead(comp)) continue;
 
             uintptr_t k = rd<uintptr_t>(comp);
@@ -2216,10 +2238,10 @@ struct Trainer {
                 for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
                 for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; break; }
                 if (is_special) {
-                    // Boss spawners / portals / crypts / fight triggers: prioritized BEFORE the
-                    // menu-opening shops/traders (tier 3), but only accepted when the player is
-                    // actually near them (distance cap applied below) so they are never fired
-                    // remotely across the huge interact range.
+                    // Boss spawners / portals (teleporters) / crypts / fight triggers: prioritized
+                    // before menu-opening shops/traders (tier 3) and honored anywhere inside the
+                    // current interaction range, so a large interact radius still lets E trigger
+                    // the boss summon / portal when it is the only interactable.
                     tier = 2; quality = 0; label = "special";
                 } else if (is_trader) {
                     tier = 3; quality = 0; label = "trader";
@@ -2244,7 +2266,6 @@ struct Trainer {
             ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
             float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
             float d2 = dx * dx + dy * dy + dz * dz;
-            if (is_special && d2 > 2500.0f) continue; // only when close (<= 50 units), never remote
             bool better = false;
             if (!best_comp) better = true;
             else if (tier < best_tier) better = true;
@@ -2266,6 +2287,8 @@ struct Trainer {
             bool prefer_cur = shady_klass && ck0 == shady_klass;
             for (int j = 0; !prefer_cur && j < menu_class_count; j++)
                 if (ck0 == menu_klasses[j]) prefer_cur = true;
+            for (int j = 0; !prefer_cur && j < special_class_count; j++)
+                if (ck0 == special_klasses[j]) prefer_cur = true;
             if (prefer_cur) return;
         }
         if (best_comp) {
@@ -2386,7 +2409,11 @@ struct Trainer {
             uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)col, nullptr);
             if (!go || !readable(go + Off::OBJ_CACHED_PTR, 8) || !rd<uintptr_t>(go + Off::OBJ_CACHED_PTR)) continue;
             uintptr_t comp = (uintptr_t)((GetCompFn)(g_ga + Off::GET_COMPONENT_BASEINTERACTABLE_RVA))((void*)go, (void*)mi);
-            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) { g_chest_cache_col[ch] = col; g_chest_cache_ts[ch] = cnow; continue; }
+            if (!comp || !rd<uintptr_t>(comp + Off::OBJ_CACHED_PTR)) {
+                g_chest_cache_col[ch] = col; g_chest_cache_ts[ch] = cnow;
+                g_noint_cache_col[ch] = col; g_noint_cache_ts[ch] = cnow;
+                continue;
+            }
             uintptr_t k = rd<uintptr_t>(comp);
             if (k != chest_klass) { g_chest_cache_col[ch] = col; g_chest_cache_ts[ch] = cnow; continue; }
             if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
@@ -2683,6 +2710,8 @@ struct Trainer {
                 memset(g_fb_cache_ts, 0, sizeof(g_fb_cache_ts));
                 memset(g_chest_cache_col, 0, sizeof(g_chest_cache_col));
                 memset(g_chest_cache_ts, 0, sizeof(g_chest_cache_ts));
+                memset(g_noint_cache_col, 0, sizeof(g_noint_cache_col));
+                memset(g_noint_cache_ts, 0, sizeof(g_noint_cache_ts));
             }
         }
     }
@@ -4020,19 +4049,38 @@ static void spoof_log_capture(int score, int* d, int canshow) {
              d[41], d[42], d[43], d[44], d[45], d[46], d[47], d[48], d[49], d[50], d[51], d[52], d[53], d[54], d[55]);
 }
 
-static bool spoof_verify_hash(int score, int* d) {
-    if (!g_ga) return true;
-    typedef void* (__fastcall* GenHashFn)(int, void*);
-    void* arr = ((GenHashFn)(g_ga + Off::LB_GEN_SCORE_HASH_RVA))(score, nullptr);
-    if (!arr || !readable((uintptr_t)arr + 0x18, 4)) return true; // cannot verify: rely on game validator
+static bool spoof_hash_arr_matches(void* arr, int* d, bool& valid) {
+    valid = false;
+    if (!arr || !readable((uintptr_t)arr + 0x18, 4)) return false;
     int len = rd<int>((uintptr_t)arr + 0x18);
     uintptr_t data = (uintptr_t)arr + 0x20;
-    if (len < 8 || !readable(data, 8 * 4)) return true;
+    if (len < 8 || !readable(data, 8 * 4)) return false;
+    valid = true;
     for (int i = 0; i < 8; i++) {
         int expected = rd<int>(data + (uintptr_t)i * 4);
         if (expected != d[12 + i]) return false;
     }
     return true;
+}
+
+// CanShowScore accepts details[12..19] matching EITHER GenerateScoreHashNew(score, ctx) OR
+// GenerateScoreHash(score). The old gate only checked the legacy hash and falsely rejected
+// valid UploadScore submissions (log 01:14:46: orig canshow=1 'All checks passed', reason=9).
+static bool spoof_verify_hash(int score, int* d, void* ctx) {
+    if (!g_ga) return true;
+    bool verified = false, valid = false;
+    typedef void* (__fastcall* GenHashFn)(int, void*);
+    void* arr = ((GenHashFn)(g_ga + Off::LB_GEN_SCORE_HASH_RVA))(score, nullptr);
+    bool match = spoof_hash_arr_matches(arr, d, valid);
+    if (valid) verified = true;
+    if (match) return true;
+    typedef void* (__fastcall* GenHashNewFn)(int, void*, void*);
+    void* arr2 = ((GenHashNewFn)(g_ga + Off::LB_GEN_SCORE_HASH_NEW_RVA))(score, ctx, nullptr);
+    valid = false;
+    match = spoof_hash_arr_matches(arr2, d, valid);
+    if (valid) verified = true;
+    if (match) return true;
+    return !verified; // cannot verify either hash: rely on the game's own validator
 }
 
 static void spoof_clear_flags_fast() {
@@ -4104,11 +4152,14 @@ static unsigned char __fastcall hkCanShowScore(void* ctx, int score, void* detai
                 if (dp[i] < 0 || dp[i] > 100000000) { ok = false; why = 7; }   // absurd stat
             for (int i = 26; i <= 33 && ok; i++)
                 if (dp[i] < 0) { ok = false; why = 8; }
-            if (ok && !spoof_verify_hash(score, dp)) { ok = false; why = 9; } // score hash self-check
+            if (ok && !spoof_verify_hash(score, dp, ctx)) { ok = false; why = 9; } // score hash self-check (new or legacy)
         }
         if (g_upload_capture_budget > 0 && dp) {
             g_upload_capture_budget--;
             spoof_log_capture(score, dp, ok ? 1 : 0);
+        }
+        if (ok) {
+            log_line("upload gate: ACCEPTED score=%d (orig canshow=1, invariants + hash verified)", score);
         }
         if (!ok) {
             log_line("upload gate: REJECTED invalid submission (score=%d reason=%d orig_canshow=%d msg='%s') -> auto re-engaging upload kill-switch",
