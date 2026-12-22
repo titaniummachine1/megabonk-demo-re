@@ -311,6 +311,8 @@ static uintptr_t scan_for_qword(uint64_t needle, F valid, size_t max_region = 0x
 static bool g_il2cpp_ready = false;
 static void* g_cs_image = nullptr;
 static void* (*g_il2cpp_class_from_name)(void*, const char*, const char*) = nullptr;
+static void* (*g_il2cpp_class_get_field_from_name)(void*, const char*) = nullptr;
+static void (*g_il2cpp_field_static_get_value)(void*, void*) = nullptr;
 static float (__fastcall* g_getTimeScale)() = nullptr;
 static void (__fastcall* g_setTimeScale)(float) = nullptr;
 static INIT_ONCE g_il2cpp_once = INIT_ONCE_STATIC_INIT;
@@ -323,6 +325,8 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
     auto asm_open = (void* (*)(void*, const char*))GetProcAddress(ga, "il2cpp_domain_assembly_open");
     auto asm_image = (void* (*)(void*))GetProcAddress(ga, "il2cpp_assembly_get_image");
     g_il2cpp_class_from_name = (void* (*)(void*, const char*, const char*))GetProcAddress(ga, "il2cpp_class_from_name");
+    g_il2cpp_class_get_field_from_name = (void* (*)(void*, const char*))GetProcAddress(ga, "il2cpp_class_get_field_from_name");
+    g_il2cpp_field_static_get_value = (void (*)(void*, void*))GetProcAddress(ga, "il2cpp_field_static_get_value");
     auto resolve_icall = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_resolve_icall");
     if (resolve_icall) {
         g_getTimeScale = (float (__fastcall*)())resolve_icall("UnityEngine.Time::get_timeScale");
@@ -336,9 +340,10 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
         }
     }
     g_il2cpp_ready = (g_cs_image != nullptr);
-    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p",
+    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p",
              g_il2cpp_ready ? 1 : 0, g_cs_image, (void*)g_il2cpp_class_from_name,
-             (void*)g_getTimeScale, (void*)g_setTimeScale);
+             (void*)g_getTimeScale, (void*)g_setTimeScale,
+             (void*)g_il2cpp_class_get_field_from_name, (void*)g_il2cpp_field_static_get_value);
     return TRUE;
 }
 
@@ -959,6 +964,8 @@ struct Trainer {
     float smart_scan_radius = 0.0f;
     uintptr_t last_smart_free = 0;
     uintptr_t boss_spawner_klass = 0, boss_spawner_final_klass = 0;
+    uintptr_t shrine_greed_klass = 0, shrine_cursed_klass = 0, shrine_challenge_klass = 0;
+    uintptr_t player_camera_klass = 0; // PlayerCamera.Instance -> camera (+0x50) -> transform.forward (look dir)
     uintptr_t boss_spawn_used[16] = {};
     int boss_spawn_used_n = 0;
     uintptr_t last_smart_boss = 0;
@@ -1738,7 +1745,7 @@ struct Trainer {
 
         float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
         if (radius < 3.0f) radius = 3.0f;
-        if (radius > 3000.0f) radius = 3000.0f;
+        if (radius > 10000.0f) radius = 10000.0f;
         uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
         if (!mask) mask = 0x21200u;
 
@@ -2170,13 +2177,46 @@ struct Trainer {
     // ---- smart E interaction priority ---------------------------------------
     // Hooked from DetectInteractables::TryInteract right before the original runs. Scans all
     // BaseInteractables in interaction range (the same OverlapSphere FixedUpdate uses) and
-    // replaces currentInteractable with the best actionable target:
-    //   tier 0: free things (free chests Free/FreeCrypt + every other free interactable)
-    //   tier 1: affordable paid things, best quality first
-    //           (chests: Corrupt > Ghost > Normal; microwave: rarity Common<Rare<Epic<Legendary)
-    //   tier 2: trader shop windows (InteractableShadyGuy) last
+    // replaces currentInteractable with the best actionable target using a distance + view
+    // weighted utility score (lower wins):
+    //   base priority: free items 0.0 / free shrines 0.05 / free chest 0.30 /
+    //                  corrupt 1.50 > ghost 1.60 > normal 1.70 / microwave 1.68..2.00 /
+    //                  menu shrines 2.30 / trader 2.50 / game-prompted special 7.00
+    //   distance penalty: 4*log10(1 + dist/10) - logarithmic fade with distance
+    //   view penalty: 1.5 * angle / (1 + log10(1 + dist/10)) where angle is the ground-plane
+    //                 angle from the camera look direction to the target (0 = looked at, pi =
+    //                 behind). The same log distance factor scales view importance DOWN with
+    //                 distance: nearby targets strongly follow where the player looks, far
+    //                 targets are decided mostly by base priority and distance.
     // Unaffordable chests / unusable interactables (CanInteract false) are skipped; if nothing
     // actionable is in range currentInteractable is cleared so E never sticks on "Can't afford".
+
+    // Camera look direction: PlayerCamera.Instance (static) -> camera field (+0x50) ->
+    // Component.transform -> Transform.forward. Falls back to PlayerCamera's own transform.
+    bool get_view_forward(float out[3]) {
+        out[0] = out[1] = out[2] = 0.0f;
+        if (!g_ga || !player_camera_klass || !g_il2cpp_class_get_field_from_name ||
+            !g_il2cpp_field_static_get_value) return false;
+        void* fld = g_il2cpp_class_get_field_from_name((void*)player_camera_klass, "Instance");
+        if (!fld) return false;
+        uintptr_t inst = 0;
+        g_il2cpp_field_static_get_value(fld, &inst);
+        if (!inst || !readable(inst + 0x50, 8)) return false;
+        uintptr_t cam = rd<uintptr_t>(inst + 0x50);
+        uintptr_t src = (cam && !unity_obj_dead(cam)) ? cam : inst;
+        typedef void* (__fastcall* GetTransformFn)(void*, void*);
+        typedef void  (__fastcall* GetFwdFn)(void*, void*, void*);
+        void* tr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)src, nullptr);
+        if (!tr) return false;
+        float f[3] = { 0.0f, 0.0f, 0.0f };
+        ((GetFwdFn)(g_ga + Off::TRANSFORM_GET_FORWARD_RVA))(f, tr, nullptr);
+        if (f[0] != f[0] || f[1] != f[1] || f[2] != f[2]) return false;
+        float l2 = f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
+        if (l2 < 1e-6f) return false;
+        out[0] = f[0]; out[1] = f[1]; out[2] = f[2];
+        return true;
+    }
+
     void select_best_interactable(void* di_self) {
         if (!smart_interact || !g_ga || !di_self) return;
         if (!chest_klass) chest_klass = il2cpp_class(Off::CHEST_CLASS_NAMESPACE, Off::CHEST_CLASS_NAME);
@@ -2195,8 +2235,8 @@ struct Trainer {
                 uintptr_t k = il2cpp_class("", nm);
                 if (k && menu_class_count < 4) menu_klasses[menu_class_count++] = k;
             }
-            // Progression / encounter triggers: never auto-prioritized over chests/traders; only
-            // picked if nothing else is actionable (mirrors normal E behaviour for portals etc.).
+            // Progression / encounter triggers: NEVER scan-selected; only trusted via the game's
+            // own currentInteractable (valid E prompt) and scored LAST.
             static const char* kSpecialNames[] = {
                 "InteractableBossSpawner", "InteractableBossSpawnerFinal",
                 "InteractablePortal", "InteractablePortalFinal",
@@ -2213,13 +2253,20 @@ struct Trainer {
                 if (k && !strcmp(nm, "InteractableBossSpawner")) boss_spawner_klass = k;
                 if (k && !strcmp(nm, "InteractableBossSpawnerFinal")) boss_spawner_final_klass = k;
             }
+            shrine_greed_klass = il2cpp_class("", "InteractableShrineGreed");
+            shrine_cursed_klass = il2cpp_class("", "InteractableShrineCursed");
+            shrine_challenge_klass = il2cpp_class("", "InteractableShrineChallenge");
+            player_camera_klass = il2cpp_class("", "PlayerCamera");
             resolve_freebie_classes();
-            log_line("smart E: classes resolved: menu=%d special=%d", menu_class_count, special_class_count);
+            log_line("smart E: classes resolved: menu=%d special=%d shrines(greed=%d cursed=%d challenge=%d) camera=%d",
+                     menu_class_count, special_class_count,
+                     shrine_greed_klass ? 1 : 0, shrine_cursed_klass ? 1 : 0, shrine_challenge_klass ? 1 : 0,
+                     player_camera_klass ? 1 : 0);
         }
 
         float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
         if (radius < 3.0f) radius = 3.0f;
-        if (radius > 3000.0f) radius = 3000.0f;
+        if (radius > 10000.0f) radius = 10000.0f;
         uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
         if (!mask) mask = 0x21200u;
 
@@ -2281,9 +2328,37 @@ struct Trainer {
             }
         }
 
+        // Distance + view-aware utility score (lower wins): priority + 4*log10(1 + dist/10)
+        // + 1.5*angle/(1 + log10(1 + dist/10)); see comment above select_best_interactable.
+        float view_fwd[3] = { 0.0f, 0.0f, 0.0f };
+        bool has_view = get_view_forward(view_fwd);
+        auto score_candidate = [&](float prio, float dx, float dy, float dz, float d2,
+                                   float* out_ang, float* out_vpen) -> float {
+            float dist = sqrtf(d2 > 0.0f ? d2 : 0.0f);
+            float logd = log10f(1.0f + dist / 10.0f);
+            float ang = 0.0f, vpen = 0.0f;
+            if (has_view) {
+                float dot;
+                float th = sqrtf(dx * dx + dz * dz);
+                float fh = sqrtf(view_fwd[0] * view_fwd[0] + view_fwd[2] * view_fwd[2]);
+                if (th > 1e-4f && fh > 0.15f) {
+                    dot = (dx * view_fwd[0] + dz * view_fwd[2]) / (th * fh);
+                } else if (dist > 1e-4f) {
+                    dot = (dx * view_fwd[0] + dy * view_fwd[1] + dz * view_fwd[2]) / dist;
+                } else {
+                    dot = 1.0f;
+                }
+                if (dot > 1.0f) dot = 1.0f; else if (dot < -1.0f) dot = -1.0f;
+                ang = acosf(dot);
+                vpen = 1.5f * ang / (1.0f + logd);
+            }
+            if (out_ang) *out_ang = ang;
+            if (out_vpen) *out_vpen = vpen;
+            return prio + 4.0f * logd + vpen;
+        };
         uintptr_t best_comp = 0;
-        int best_tier = 99, best_q = -1;
-        float best_d2 = 1e30f;
+        float best_score = 1e30f, best_d2 = 0.0f, best_prio = 0.0f;
+        float best_ang = 0.0f, best_vpen = 0.0f;
         const char* best_label = "";
         bool best_is_free = false;
         bool best_is_boss = false;
@@ -2291,8 +2366,6 @@ struct Trainer {
         for (int i = 0; i < ncols; i++) {
             uintptr_t col = cols[i];
             if (!col) continue;
-            // Skip colliders already known to have no BaseInteractable component (enemies,
-            // projectiles, pickups, props...) - huge interact radius returns 600+ colliders.
             uint32_t nh = (uint32_t)(((col >> 4) * 2654435761u) >> 18) & 16383u;
             uint32_t nj = (uint32_t)(((col >> 4) * 2246822519u) >> 18) & 0x3FFFu;
             if (g_noint_cache_col[nh] == col && scan_now - g_noint_cache_ts[nh] < 8000u + nj) continue;
@@ -2306,38 +2379,30 @@ struct Trainer {
             if (unity_obj_dead(comp)) continue;
 
             uintptr_t k = rd<uintptr_t>(comp);
-            int tier = 0, quality = 0;
-            const char* label = "free";
+            float prio = 100.0f;
+            int quality = 0;
+            const char* label = "";
             bool is_free_fallback = false;
-            bool is_boss_spawner = (boss_spawner_klass && k == boss_spawner_klass) ||
-                                   (boss_spawner_final_klass && k == boss_spawner_final_klass);
-            if (is_boss_spawner && boss_spawn_used_has(comp)) continue; // already summoned a boss this run
-            // Skip already-consumed free interactables (TumbleWeed +0x58 used flag / recent freebies):
-            // their CanInteract stays true but Interact() does nothing.
-            if (freebie_label(k, nullptr) != nullptr) {
-                if (freebie_recent_has(comp)) continue;
-                if (fb_tumble && k == fb_tumble && rd<uint8_t>(comp + 0x58) != 0) continue;
-            }
             bool is_chest = chest_klass && k == chest_klass;
             bool is_trader = shady_klass && k == shady_klass;
             bool is_microwave = microwave_klass && k == microwave_klass;
-            bool is_special = false;
+            bool is_free_shrine = (shrine_greed_klass && k == shrine_greed_klass) ||
+                                  (shrine_cursed_klass && k == shrine_cursed_klass) ||
+                                  (shrine_challenge_klass && k == shrine_challenge_klass);
 
             if (is_chest) {
                 int ctype = rd<int>(comp + Off::CHEST_TYPE_FIELD);
                 if (rd<uint8_t>(comp + Off::CHEST_OPENING_FIELD) != 0) continue;
-                if (ctype == 2 || ctype == 3) {           // Free / FreeCrypt (price 0)
-                    tier = 0; quality = 0; label = "free_chest";
+                if (ctype == 2 || ctype == 3) {
+                    prio = 0.30f; quality = 0; label = "free_chest";
                 } else {
-                    // paid chest: must be affordable (CanAfford does the real gold check)
                     if (!((CanAffordFn)(g_ga + Off::CHEST_CANAFFORD_RVA))((void*)comp, nullptr)) continue;
-                    tier = 1;
                     if (ctype == 1) { quality = 3; label = "corrupt_chest"; }
                     else if (ctype == 4) { quality = 2; label = "ghost_chest"; }
                     else { quality = 1; label = "normal_chest"; }
+                    prio = 1.80f - 0.10f * (float)quality; // corrupt 1.50 > ghost 1.60 > normal 1.70
                 }
             } else {
-                // virtual CanInteract (free things true; Cage needs key; ShadyGuy not done; etc.)
                 uintptr_t can_fn = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_PTR);
                 uintptr_t can_mi = rd<uintptr_t>(k + Off::DI_VTABLE_CANINTERACT_INFO);
                 bool can = true;
@@ -2345,113 +2410,112 @@ struct Trainer {
                     can = ((CanInteractFn)can_fn)((void*)comp, (void*)can_mi);
                 if (!can) continue;
                 bool is_menu = false;
-                int special_idx = -1;
+                bool is_special_scan = false;
                 for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
-                for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; special_idx = j; break; }
-                if (is_special) {
-                    // NEVER force-select boss spawners / portals / progression triggers from our
-                    // own scan. The game has hidden validity rules (done/alive/stage state) that
-                    // CanInteract does not expose; selecting them directly bypassed the game's E
-                    // prompt (double-summoned bosses / teleported before boss kill). They are only
-                    // honored below when the GAME's own currentInteractable is that special and
-                    // the player is physically close.
-                    if (special_idx >= 0) continue;
-                    continue;
-                } else if (is_trader) {
-                    tier = 3; quality = 0; label = "trader";
+                for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special_scan = true; break; }
+                if (is_special_scan) continue; // never scan-select progression specials
+                if (is_trader) {
+                    prio = 2.50f; label = "trader";
                 } else if (is_menu) {
-                    tier = 3; quality = 1; label = "menu_shrine";
+                    prio = 2.30f; quality = 1; label = "menu_shrine";
                 } else if (is_microwave) {
                     float price = ((GetPriceFn)(g_ga + Off::MICROWAVE_GETPRICE_RVA))((void*)comp, nullptr);
                     if (!(price == price) || price < 0.0f) continue;
-                    if (price > 0.0f && (gold < 0.0f || gold + 0.01f < price)) continue; // can't afford
+                    if (price > 0.0f && (gold < 0.0f || gold + 0.01f < price)) continue;
                     int rarity = rd<int>(comp + Off::MICROWAVE_RARITY_FIELD);
                     if (rarity < 0 || rarity > 4) rarity = 0;
-                    tier = 1; quality = rarity; label = "microwave";
+                    quality = rarity;
+                    prio = 2.00f - 0.08f * (float)rarity;
+                    label = "microwave";
+                } else if (is_free_shrine) {
+                    if (freebie_recent_has(comp)) continue;
+                    prio = 0.05f; label = (k == shrine_greed_klass) ? "shrine_greed"
+                                        : (k == shrine_cursed_klass ? "shrine_cursed" : "shrine_challenge");
+                    is_free_fallback = true;
                 } else if (freebie_label(k, nullptr) != nullptr) {
-                    // Only known safe freebie classes (pots, bananarang, shrines magnet/Moai,
-                    // tumbleweed, gift, boombox, keys, unlock, cage). Unknown BaseInteractables
-                    // (ShrineCursed/Challenge/Greed, status containers, ...) may fire hidden
-                    // events or open menus; never force-select them from Smart E - leave them
-                    // to the game's own valid E prompt.
-                    tier = 0; quality = 0; label = "free";
+                    if (freebie_recent_has(comp)) continue;
+                    if (fb_tumble && k == fb_tumble && rd<uint8_t>(comp + 0x58) != 0) continue;
+                    prio = 0.0f; label = "free";
                     is_free_fallback = true;
                 } else {
-                    continue;
+                    continue; // unknown BaseInteractable: only game's own E prompt may handle it
                 }
             }
-
-            if (!is_special && tier > best_tier) continue;
+            if (best_comp && prio >= best_score) continue;
             void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)comp, nullptr);
             if (!ctr) continue;
             float cpos[3] = { 0.0f, 0.0f, 0.0f };
             ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
             float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
             float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 > r2 + 1.0f) continue; // cached snapshot may predate recent player movement
-            bool better = false;
-            if (!best_comp) better = true;
-            else if (tier < best_tier) better = true;
-            else if (tier == best_tier) {
-                if (quality > best_q) better = true;
-                else if (quality == best_q && d2 < best_d2) better = true;
-            }
-            if (better) {
-                best_comp = comp; best_tier = tier; best_q = quality; best_d2 = d2; best_label = label;
-                best_is_free = is_free_fallback;
-                best_is_boss = is_boss_spawner;
+            if (d2 > r2 + 1.0f) continue;
+            float ang = 0.0f, vpen = 0.0f;
+            float score = score_candidate(prio, dx, dy, dz, d2, &ang, &vpen);
+            if (!best_comp || score < best_score || (score == best_score && d2 < best_d2)) {
+                best_comp = comp; best_score = score; best_d2 = d2; best_prio = prio;
+                best_ang = ang; best_vpen = vpen;
+                best_label = label; best_is_free = is_free_fallback;
             }
         }
 
         uintptr_t cur = rd<uintptr_t>((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE);
-        // If the game's own prompt is already on a trader (e.g. Shady Guy) or a menu-opening
-        // shrine, keep it: pressing E should talk to the trader / open the shop instead of
-        // being hijacked to a remote chest or microwave.
+        // Game-selected special (valid prompt): only candidate from special classes; scored last.
+        uintptr_t special_comp = 0;
+        float special_score = 1e30f, special_d2 = 0.0f, special_ang = 0.0f, special_vpen = 0.0f;
+        const char* special_label = "";
         if (cur && readable(cur, 0x18)) {
             uintptr_t ck0 = rd<uintptr_t>(cur);
-            bool prefer_cur = shady_klass && ck0 == shady_klass;
-            for (int j = 0; !prefer_cur && j < menu_class_count; j++)
-                if (ck0 == menu_klasses[j]) prefer_cur = true;
-            bool cur_special = false;
-            for (int j = 0; !cur_special && j < special_class_count; j++)
-                if (ck0 == special_klasses[j]) cur_special = true;
-            // Specials (boss spawner / portal / teleporter): ONLY when the GAME's own
-            // currentInteractable is that special (its valid E prompt) and CanInteract passes.
-            // Smart E never picks specials from its own scan.
-            if (cur_special) {
+            int spidx = -1;
+            for (int j = 0; j < special_class_count; j++) if (ck0 == special_klasses[j]) { spidx = j; break; }
+            if (spidx >= 0) {
+                bool used_boss = ((boss_spawner_klass && ck0 == boss_spawner_klass) ||
+                                  (boss_spawner_final_klass && ck0 == boss_spawner_final_klass)) &&
+                                 boss_spawn_used_has(cur);
                 bool can = true;
-                uintptr_t curk = ck0;
-                uintptr_t can_fn = rd<uintptr_t>(curk + Off::DI_VTABLE_CANINTERACT_PTR);
-                uintptr_t can_mi = rd<uintptr_t>(curk + Off::DI_VTABLE_CANINTERACT_INFO);
+                uintptr_t can_fn = rd<uintptr_t>(ck0 + Off::DI_VTABLE_CANINTERACT_PTR);
+                uintptr_t can_mi = rd<uintptr_t>(ck0 + Off::DI_VTABLE_CANINTERACT_INFO);
                 if (can_fn && readable(can_fn, 4))
                     can = ((CanInteractFn)can_fn)((void*)cur, (void*)can_mi);
-                if (can) prefer_cur = true;
-            }
-            if (prefer_cur) {
-                if (cur_special) {
-                    log_line("smart E: keep game-selected special (0x%llx) k=0x%llx", (unsigned long long)cur, (unsigned long long)ck0);
+                if (!used_boss && can) {
+                    void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr);
+                    if (ctr) {
+                        float cpos[3] = { 0.0f, 0.0f, 0.0f };
+                        ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+                        float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+                        float d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 <= r2 + 1.0f) {
+                            special_comp = cur;
+                            special_score = score_candidate(7.0f, dx, dy, dz, d2, &special_ang, &special_vpen);
+                            special_d2 = d2;
+                            special_label = special_names[spidx] ? special_names[spidx] : "special";
+                        }
+                    }
                 }
-                return;
             }
         }
+
         last_smart_free = 0;
         last_smart_boss = 0;
-        if (best_comp) {
+        bool choose_best = best_comp != 0 && (!special_comp || best_score <= special_score);
+        if (choose_best) {
             if (cur != best_comp)
                 write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best_comp, 8);
             if (best_is_free) last_smart_free = best_comp;
-            if (best_is_boss) last_smart_boss = best_comp;
             smart_interact_count++;
-            if (smart_interact_log_budget > 0) {
-                smart_interact_log_budget--;
-                log_line("smart E: %s (0x%llx) tier=%d q=%d d2=%.1f", best_label,
-                         (unsigned long long)best_comp, best_tier, best_q, best_d2);
-            }
+            log_line("smart E: %s (0x%llx) score=%.2f prio=%.2f dist=%.1f ang=%.0f vpen=%.2f view=%d special=%s(score=%.2f)",
+                     best_label, (unsigned long long)best_comp, best_score, best_prio, sqrtf(best_d2),
+                     best_ang * 57.29578f, best_vpen, has_view ? 1 : 0,
+                     special_comp ? special_label : "none", special_comp ? special_score : -1.0f);
+        } else if (special_comp) {
+            if ((boss_spawner_klass && rd<uintptr_t>(special_comp) == boss_spawner_klass) ||
+                (boss_spawner_final_klass && rd<uintptr_t>(special_comp) == boss_spawner_final_klass))
+                last_smart_boss = special_comp;
+            log_line("smart E: keep game special %s (0x%llx) score=%.2f dist=%.1f ang=%.0f vpen=%.2f view=%d (best=%s score=%.2f)",
+                     special_label, (unsigned long long)special_comp, special_score, sqrtf(special_d2),
+                     special_ang * 57.29578f, special_vpen, has_view ? 1 : 0,
+                     best_comp ? best_label : "none", best_comp ? best_score : -1.0f);
         } else if (cur) {
-            // Nothing actionable in priority tiers. Clear unaffordable/opening chests and any
-            // far special (boss spawner / portal / progression trigger) that the game's raw huge
-            // DI range selected remotely, so pressing E never teleports to another stage or
-            // summons a boss unless the player is physically next to it (<= 50 units).
+            // Nothing actionable: clear unaffordable/opening chest so E never sticks on Can't afford.
             uintptr_t ck = rd<uintptr_t>(cur);
             bool clear_cur = false;
             if (chest_klass && ck == chest_klass) {
@@ -2524,7 +2588,7 @@ struct Trainer {
         if (!mi_valid(mi)) return;
         float radius = rd<float>((uintptr_t)di_self + Off::DI_RANGE);
         if (radius < 3.0f) radius = 3.0f;
-        if (radius > 3000.0f) radius = 3000.0f;
+        if (radius > 10000.0f) radius = 10000.0f;
         float r2 = radius * radius;
         uint32_t mask = rd<uint32_t>((uintptr_t)di_self + Off::DI_LAYER_MASK);
         if (!mask) mask = 0x21200u;

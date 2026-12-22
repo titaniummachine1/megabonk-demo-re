@@ -68,6 +68,7 @@ constexpr uintptr_t GET_COMPONENT_MI_SLOT_RVA             = 0x2F8DDF0; // metada
 constexpr uintptr_t COMPONENT_GET_TRANSFORM_RVA           = 0x22A7190; // UnityEngine.Component::get_transform
 constexpr uintptr_t COMPONENT_GET_GAMEOBJECT_RVA          = 0x22A7010; // UnityEngine.Component::get_gameObject
 constexpr uintptr_t TRANSFORM_GET_POSITION_RVA            = 0x22DAF00; // UnityEngine.Transform::get_position (sret rcx, this rdx, mi r8)
+constexpr uintptr_t TRANSFORM_GET_FORWARD_RVA             = 0x22DA7D0; // UnityEngine.Transform::get_forward  (sret rcx, this rdx, mi r8)
 constexpr uintptr_t IL2CPP_INIT_METHOD_RVA                = 0x2696C0;  // il2cpp_codegen_initialize_method(usage_slot*)
 
 // Enemy no-clip: Physics.IgnoreLayerCollision(Player, Enemy, true) - the same call the game makes

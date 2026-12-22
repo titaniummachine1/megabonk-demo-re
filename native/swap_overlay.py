@@ -66,19 +66,23 @@ def main():
     LOG = resolve_log_path(pid)
     print("log:", LOG)
     ga = game.ga_base
-    print(f"pid={pid} GameAssembly={ga:#x} old_overlay_base={game._module_base('megabonk_overlay_full.dll')}")
+    old_base = game._module_base("megabonk_overlay_full.dll")
+    print(f"pid={pid} GameAssembly={ga:#x} old_overlay_base={old_base}")
 
-    pos = log_size()
-    inject.unload()
-    t0 = time.time()
-    while time.time() - t0 < 12.0:
-        txt = log_tail_from(pos)
-        if "overlay unloaded" in txt:
-            break
-        time.sleep(0.004)
+    if old_base:
+        pos = log_size()
+        inject.unload()
+        t0 = time.time()
+        while time.time() - t0 < 12.0:
+            txt = log_tail_from(pos)
+            if "overlay unloaded" in txt:
+                break
+            time.sleep(0.004)
+        else:
+            print("timeout waiting for unload")
+            return 1
     else:
-        print("timeout waiting for unload")
-        return 1
+        print("no old overlay loaded; injecting new build directly")
 
     t0 = time.time()
     while time.time() - t0 < 8.0:
