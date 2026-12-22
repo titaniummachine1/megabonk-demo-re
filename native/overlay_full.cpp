@@ -2238,11 +2238,11 @@ struct Trainer {
                 for (int j = 0; j < menu_class_count; j++) if (k == menu_klasses[j]) { is_menu = true; break; }
                 for (int j = 0; j < special_class_count; j++) if (k == special_klasses[j]) { is_special = true; break; }
                 if (is_special) {
-                    // Boss spawners / portals (teleporters) / crypts / fight triggers: prioritized
-                    // before menu-opening shops/traders (tier 3) and honored anywhere inside the
-                    // current interaction range, so a large interact radius still lets E trigger
-                    // the boss summon / portal when it is the only interactable.
-                    tier = 2; quality = 0; label = "special";
+                    // Boss spawners / portals (teleporters) / progression triggers: tier is decided
+                    // after distance below: close (<= 50 units) = top priority; far = LAST priority
+                    // (tier 4, below traders/menu shrines tier 3) so everything else is collected
+                    // first, but E still triggers it if nothing else actionable is in range.
+                    tier = 4; quality = 0; label = "special";
                 } else if (is_trader) {
                     tier = 3; quality = 0; label = "trader";
                 } else if (is_menu) {
@@ -2259,13 +2259,17 @@ struct Trainer {
                 }
             }
 
-            if (tier > best_tier) continue;
+            if (!is_special && tier > best_tier) continue;
             void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)comp, nullptr);
             if (!ctr) continue;
             float cpos[3] = { 0.0f, 0.0f, 0.0f };
             ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
             float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
             float d2 = dx * dx + dy * dy + dz * dz;
+            if (is_special) {
+                if (d2 <= 2500.0f) { tier = -1; quality = 1; label = "special_close"; }
+                else { tier = 4; quality = 0; label = "special_last"; }
+            }
             bool better = false;
             if (!best_comp) better = true;
             else if (tier < best_tier) better = true;
@@ -2287,8 +2291,21 @@ struct Trainer {
             bool prefer_cur = shady_klass && ck0 == shady_klass;
             for (int j = 0; !prefer_cur && j < menu_class_count; j++)
                 if (ck0 == menu_klasses[j]) prefer_cur = true;
-            for (int j = 0; !prefer_cur && j < special_class_count; j++)
-                if (ck0 == special_klasses[j]) prefer_cur = true;
+            bool cur_special = false;
+            for (int j = 0; !cur_special && j < special_class_count; j++)
+                if (ck0 == special_klasses[j]) cur_special = true;
+            // Specials (boss spawner / portal / teleporter) are only auto-preferred when we are
+            // actually close (<= 50 units). A far special selected by the game's raw range must
+            // NOT bypass Smart E's collect-everything-first ordering.
+            if (cur_special) {
+                void* ctr = ((GetTransformFn)(g_ga + Off::COMPONENT_GET_TRANSFORM_RVA))((void*)cur, nullptr);
+                if (ctr) {
+                    float cpos[3] = { 0.0f, 0.0f, 0.0f };
+                    ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(cpos, ctr, nullptr);
+                    float dx = cpos[0] - ppos[0], dy = cpos[1] - ppos[1], dz = cpos[2] - ppos[2];
+                    if (dx * dx + dy * dy + dz * dz <= 2500.0f) prefer_cur = true;
+                }
+            }
             if (prefer_cur) return;
         }
         if (best_comp) {
