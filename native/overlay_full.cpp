@@ -1043,6 +1043,26 @@ struct Trainer {
     float stat_proj = 0.0f;         // 0x10 Projectiles (0 = off, 1..30 override count)
     float stat_luck_pct = 0.0f;     // 0x1E Luck (0 = natural, 1..1000%)
     float stat_diff_pct = 0.0f;     // 0x26 Difficulty (0 = natural, 1..600%)
+    float stat_maxhp = 0.0f;        // 0x00 MaxHealth
+    float stat_hpregen = 0.0f;      // 0x01 HealthRegen
+    float stat_overheal = 0.0f;     // 0x2F Overheal
+    float stat_shield = 0.0f;       // 0x02 Shield
+    float stat_armor_pct = 0.0f;    // 0x04 Armor
+    float stat_evasion_pct = 0.0f;  // 0x05 Evasion
+    float stat_thorns = 0.0f;       // 0x03 Thorns
+    float stat_bounces = 0.0f;      // 0x2D ProjectileBounces
+    float stat_size_pct = 0.0f;     // 0x09 SizeMultiplier
+    float stat_projspeed_pct = 0.0f;// 0x0B ProjectileSpeedMultiplier
+    float stat_duration_pct = 0.0f; // 0x0A DurationMultiplier
+    float stat_elitedmg_pct = 0.0f; // 0x17 EliteDamageMultiplier
+    float stat_knockback_pct = 0.0f;// 0x18 KnockbackMultiplier
+    float stat_extra_jumps = 0.0f;  // 0x2E ExtraJumps
+    float stat_jumpheight = 0.0f;   // 0x1A JumpHeight
+    float stat_pickuprange = 0.0f;  // 0x1D PickupRange
+    float stat_silver_pct = 0.0f;   // 0x31 SilverIncreaseMultiplier
+    float stat_elitespawn_pct = 0.0f;// 0x27 EliteSpawnIncrease
+    float stat_powerupmult_pct = 0.0f;// 0x28 PowerupBoostMultiplier
+    float stat_powerupchance_pct = 0.0f;// 0x29 PowerupChance
     uintptr_t spawn_lists_sig = 0;
     bool spawn_lists_built = false;
 
@@ -1067,6 +1087,12 @@ struct Trainer {
         mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
         mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
         mix(&stat_proj, 4); mix(&stat_luck_pct, 4); mix(&stat_diff_pct, 4);
+        mix(&stat_maxhp, 4); mix(&stat_hpregen, 4); mix(&stat_overheal, 4); mix(&stat_shield, 4);
+        mix(&stat_armor_pct, 4); mix(&stat_evasion_pct, 4); mix(&stat_thorns, 4); mix(&stat_bounces, 4);
+        mix(&stat_size_pct, 4); mix(&stat_projspeed_pct, 4); mix(&stat_duration_pct, 4);
+        mix(&stat_elitedmg_pct, 4); mix(&stat_knockback_pct, 4); mix(&stat_extra_jumps, 4);
+        mix(&stat_jumpheight, 4); mix(&stat_pickuprange, 4); mix(&stat_silver_pct, 4);
+        mix(&stat_elitespawn_pct, 4); mix(&stat_powerupmult_pct, 4); mix(&stat_powerupchance_pct, 4);
         return h;
     }
 
@@ -1104,6 +1130,26 @@ struct Trainer {
             else if (!strcmp(key, "luck")) stat_luck_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_diff_pct")) stat_diff_pct = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_luck_pct")) stat_luck_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_maxhp")) stat_maxhp = fminf(100000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_hpregen")) stat_hpregen = fminf(100000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_overheal")) stat_overheal = fminf(100000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_shield")) stat_shield = fminf(100000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_armor_pct")) stat_armor_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_evasion_pct")) stat_evasion_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_thorns")) stat_thorns = fminf(100000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_bounces")) stat_bounces = fminf(100.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_size_pct")) stat_size_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_projspeed_pct")) stat_projspeed_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_duration_pct")) stat_duration_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_elitedmg_pct")) stat_elitedmg_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_knockback_pct")) stat_knockback_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_extra_jumps")) stat_extra_jumps = fminf(100.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_jumpheight")) stat_jumpheight = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_pickuprange")) stat_pickuprange = fminf(2000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_silver_pct")) stat_silver_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_elitespawn_pct")) stat_elitespawn_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_powerupmult_pct")) stat_powerupmult_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
+            else if (!strcmp(key, "stat_powerupchance_pct")) stat_powerupchance_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "max_enemies")) max_enemies = (int)fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_dmg_pct")) stat_dmg_pct = fminf(5000.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "stat_aspd_pct")) stat_aspd_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
@@ -1131,13 +1177,17 @@ struct Trainer {
         build_overlay_paths();
         FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"w") : nullptr;
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                 block_uploads ? 1 : 0, spoofer ? 1 : 0, show_spawn_menu ? 1 : 0,
                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
-                stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct);
+                stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct,
+                stat_maxhp, stat_hpregen, stat_overheal, stat_shield, stat_armor_pct, stat_evasion_pct,
+                stat_thorns, stat_bounces, stat_size_pct, stat_projspeed_pct, stat_duration_pct,
+                stat_elitedmg_pct, stat_knockback_pct, stat_extra_jumps, stat_jumpheight, stat_pickuprange,
+                stat_silver_pct, stat_elitespawn_pct, stat_powerupmult_pct, stat_powerupchance_pct);
         fclose(f);
     }
 
@@ -3282,49 +3332,59 @@ static void draw_spawn_menu() {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Stats")) {
-            ImGui::TextWrapped("0 = natural. These override EStat values in local gameplay formulas; spoofed uploads always keep natural stats.");
-            hover_tip("Each slider is an absolute override of that EStat's value (not an additive bonus) shown to gameplay consumers. 0 disables the override so the game's own item-derived stat is used. Leaderboard upload snapshots are rebuilt from the natural stats regardless of these sliders.");
+            ImGui::TextWrapped("0 = natural. Values match the game Stats panel order (percent = %%, multipliers = x; 100%% = x1.0). Spoofed uploads always keep natural stats.");
+            hover_tip("Each slider is an absolute override of that EStat shown to local gameplay formulas. 0 disables it so the game's own stacked stat is used. Leaderboard upload snapshots are rebuilt from natural stats regardless of these sliders.");
             ImGui::Separator();
-            const char* pf = g_trainer.stat_dmg_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("DamageMultiplier %  (0x0C)", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, pf);
-            hover_tip("Overrides EStat.DamageMultiplier (0x0C) inside damage formulas (100% = x1.0). This is the STAT, not the main-menu 'Damage boost (+10% steps)' per-hit lethal adjust; both stack if set. 0 = natural.");
-            pf = g_trainer.stat_aspd_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Attack speed %  (0x0F)", &g_trainer.stat_aspd_pct, 0.0f, 1000.0f, pf);
-            hover_tip("Overrides EStat.AttackSpeed (0x0F): weapon fire cooldown / burst interval formulas (100% = x1.0). 0 = natural.");
-            pf = g_trainer.stat_crit_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Crit chance %  (0x12)", &g_trainer.stat_crit_pct, 0.0f, 100.0f, pf);
-            hover_tip("Overrides EStat.CritChance (0x12). 100% = every hit crits; 0 = natural.");
-            pf = g_trainer.stat_critdmg_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Crit damage %  (0x13)", &g_trainer.stat_critdmg_pct, 0.0f, 5000.0f, pf);
-            hover_tip("Overrides EStat.CritDamage (0x13) multiplier applied on critical hits (100% = x1.0). 0 = natural.");
-            pf = g_trainer.stat_movespd_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Move speed %  (0x19)", &g_trainer.stat_movespd_pct, 0.0f, 500.0f, pf);
-            hover_tip("Overrides EStat.MoveSpeedMultiplier (0x19) used by PlayerMovementValues (separate from the main-menu Move speed multiplier). 0 = natural.");
-            pf = g_trainer.stat_lifesteal_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Lifesteal %  (0x11)", &g_trainer.stat_lifesteal_pct, 0.0f, 1000.0f, pf);
-            hover_tip("Overrides EStat.Lifesteal (0x11): fraction of damage dealt healed back to you. 0 = natural.");
-            pf = g_trainer.stat_xp_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("XP gain %  (0x20)", &g_trainer.stat_xp_pct, 0.0f, 2000.0f, pf);
-            hover_tip("Overrides EStat.XpIncreaseMultiplier (0x20): XP gained from pickups/kills (100% = x1.0). 0 = natural.");
-            pf = g_trainer.stat_gold_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Gold gain %  (0x1F)", &g_trainer.stat_gold_pct, 0.0f, 2000.0f, pf);
-            hover_tip("Overrides EStat.GoldIncreaseMultiplier (0x1F): gold gained from kills/pickups. 0 = natural.");
-            pf = g_trainer.stat_proj < 0.5f ? "natural" : "%.0f";
-            ImGui::SliderFloat("Projectiles  (0x10)", &g_trainer.stat_proj, 0.0f, 30.0f, pf);
-            hover_tip("Overrides EStat.Projectiles (0x10) count; rounded to an integer (game's own stat rounding). 0 = natural.");
-            pf = g_trainer.stat_luck_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Luck %  (0x1E)", &g_trainer.stat_luck_pct, 0.0f, 1000.0f, pf);
-            hover_tip("Overrides EStat.Luck (0x1E) for loot/chest/upgrade-offer rolls (100% = x1.0; e.g. 600% = x6 luck). 0 = natural. Stats panel shows this override; leaderboard uploads always use the natural Luck stat.");
-            pf = g_trainer.stat_diff_pct < 0.5f ? "natural" : "%.0f%%";
-            ImGui::SliderFloat("Difficulty %  (0x26)", &g_trainer.stat_diff_pct, 0.0f, 600.0f, pf);
-            hover_tip("Overrides EStat.Difficulty (0x26) for enemy stats/scaling, summoner multipliers, stage/swarm target counts and summon interval (100% = x1.0; 600% = hard). 0 = natural. Leaderboard uploads always use the natural Difficulty. Max enemies cap stays the separate main-menu slider.");
+            const char* pf;
+            // --- exact order of the in-game Stats panel ---
+            pf = g_trainer.stat_maxhp < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Max HP  (0x00)", &g_trainer.stat_maxhp, 0.0f, 100000.0f, pf); hover_tip("Overrides EStat.MaxHealth (0x00): maximum HP. 0 = natural.");
+            pf = g_trainer.stat_hpregen < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("HP Regen  (0x01)", &g_trainer.stat_hpregen, 0.0f, 100000.0f, pf); hover_tip("Overrides EStat.HealthRegen (0x01): HP regeneration value. 0 = natural.");
+            pf = g_trainer.stat_overheal < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Overheal  (0x2F)", &g_trainer.stat_overheal, 0.0f, 100000.0f, pf); hover_tip("Overrides EStat.Overheal (0x2F): overheal capacity. 0 = natural.");
+            pf = g_trainer.stat_shield < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Shield  (0x02)", &g_trainer.stat_shield, 0.0f, 100000.0f, pf); hover_tip("Overrides EStat.Shield (0x02): shield amount. 0 = natural.");
+            pf = g_trainer.stat_armor_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Armor %  (0x04)", &g_trainer.stat_armor_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.Armor (0x04): percentage damage reduction stat (100% = 1.0). 0 = natural.");
+            pf = g_trainer.stat_evasion_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Evasion %  (0x05)", &g_trainer.stat_evasion_pct, 0.0f, 1000.0f, pf); hover_tip("Overrides EStat.Evasion (0x05): evasion stat; real dodge chance = E/(E+1). 0 = natural.");
+            pf = g_trainer.stat_lifesteal_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Lifesteal %  (0x11)", &g_trainer.stat_lifesteal_pct, 0.0f, 1000.0f, pf); hover_tip("Overrides EStat.Lifesteal (0x11): fraction of damage healed back (100% = 1.0). 0 = natural.");
+            pf = g_trainer.stat_thorns < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Thorns  (0x03)", &g_trainer.stat_thorns, 0.0f, 100000.0f, pf); hover_tip("Overrides EStat.Thorns (0x03): reflected damage stat. 0 = natural.");
+            ImGui::Separator();
+            pf = g_trainer.stat_dmg_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Damage %  (0x0C)", &g_trainer.stat_dmg_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.DamageMultiplier (0x0C) inside damage formulas (100% = x1.0; 1060% = x10.6). Separate from main-menu Damage boost (+10% per-hit lethal steps); both stack. 0 = natural.");
+            pf = g_trainer.stat_crit_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Crit Chance %  (0x12)", &g_trainer.stat_crit_pct, 0.0f, 100.0f, pf); hover_tip("Overrides EStat.CritChance (0x12). 100% = every hit crits (overcrits still apply above 100% if game allows). 0 = natural.");
+            pf = g_trainer.stat_critdmg_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Crit Damage %  (0x13)", &g_trainer.stat_critdmg_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.CritDamage (0x13): critical multiplier (360% = x3.6). 0 = natural.");
+            pf = g_trainer.stat_aspd_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Attack Speed %  (0x0F)", &g_trainer.stat_aspd_pct, 0.0f, 1000.0f, pf); hover_tip("Overrides EStat.AttackSpeed (0x0F): attack/cooldown speed (100% = x1.0). 0 = natural.");
+            pf = g_trainer.stat_proj < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Projectile Count  (0x10)", &g_trainer.stat_proj, 0.0f, 30.0f, pf); hover_tip("Overrides EStat.Projectiles (0x10) count (rounded integer). 0 = natural.");
+            pf = g_trainer.stat_bounces < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Projectile Bounces  (0x2D)", &g_trainer.stat_bounces, 0.0f, 100.0f, pf); hover_tip("Overrides EStat.ProjectileBounces (0x2D): extra projectile bounces (rounded integer). 0 = natural.");
+            ImGui::Separator();
+            pf = g_trainer.stat_size_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Size %  (0x09)", &g_trainer.stat_size_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.SizeMultiplier (0x09): hitbox/area size (660% = x6.6). 0 = natural.");
+            pf = g_trainer.stat_projspeed_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Projectile Speed %  (0x0B)", &g_trainer.stat_projspeed_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.ProjectileSpeedMultiplier (0x0B) (120% = x1.2). 0 = natural.");
+            pf = g_trainer.stat_duration_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Duration %  (0x0A)", &g_trainer.stat_duration_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.DurationMultiplier (0x0A): projectile/effect/debuff duration (170% = x1.7). 0 = natural.");
+            pf = g_trainer.stat_elitedmg_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Damage to Elites %  (0x17)", &g_trainer.stat_elitedmg_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.EliteDamageMultiplier (0x17): damage to elites/bosses (100% = x1.0). 0 = natural.");
+            pf = g_trainer.stat_knockback_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Knockback %  (0x18)", &g_trainer.stat_knockback_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.KnockbackMultiplier (0x18): knockback force (140% = x1.4). 0 = natural.");
+            pf = g_trainer.stat_movespd_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Movement Speed %  (0x19)", &g_trainer.stat_movespd_pct, 0.0f, 500.0f, pf); hover_tip("Overrides EStat.MoveSpeedMultiplier (0x19) used by PlayerMovementValues (216% = x2.16). 0 = natural.");
+            ImGui::Separator();
+            pf = g_trainer.stat_extra_jumps < 0.5f ? "natural" : "%.0f"; ImGui::SliderFloat("Extra Jumps  (0x2E)", &g_trainer.stat_extra_jumps, 0.0f, 100.0f, pf); hover_tip("Overrides EStat.ExtraJumps (0x2E): extra airborne jumps (rounded integer). 0 = natural.");
+            pf = g_trainer.stat_jumpheight < 0.5f ? "natural" : "%.1f"; ImGui::SliderFloat("Jump Height  (0x1A)", &g_trainer.stat_jumpheight, 0.0f, 1000.0f, pf); hover_tip("Overrides EStat.JumpHeight (0x1A): jump strength/height stat. 0 = natural.");
+            pf = g_trainer.stat_luck_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Luck %  (0x1E)", &g_trainer.stat_luck_pct, 0.0f, 1000.0f, pf); hover_tip("Overrides EStat.Luck (0x1E): loot/chest/upgrade-offer rolls (600% = x6 luck). 0 = natural. Uploads always use natural Luck.");
+            pf = g_trainer.stat_diff_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Difficulty %  (0x26)", &g_trainer.stat_diff_pct, 0.0f, 600.0f, pf); hover_tip("Overrides EStat.Difficulty (0x26): enemy stats/scaling, summoner multipliers, stage/swarm target counts, summon interval (600% = hard). 0 = natural. Uploads always use natural Difficulty; Max enemies cap is the separate main-menu slider.");
+            ImGui::Separator();
+            pf = g_trainer.stat_pickuprange < 0.5f ? "natural" : "%.1f"; ImGui::SliderFloat("Pickup Range  (0x1D)", &g_trainer.stat_pickuprange, 0.0f, 2000.0f, pf); hover_tip("Overrides EStat.PickupRange (0x1D) used by DetectPickups (world units). 0 = natural.");
+            pf = g_trainer.stat_xp_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("XP Gain %  (0x20)", &g_trainer.stat_xp_pct, 0.0f, 2000.0f, pf); hover_tip("Overrides EStat.XpIncreaseMultiplier (0x20): XP gained (230% = x2.3). 0 = natural.");
+            pf = g_trainer.stat_gold_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Gold Gain %  (0x1F)", &g_trainer.stat_gold_pct, 0.0f, 2000.0f, pf); hover_tip("Overrides EStat.GoldIncreaseMultiplier (0x1F): gold gained (100% = x1.0). 0 = natural.");
+            pf = g_trainer.stat_silver_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Silver Gain %  (0x31)", &g_trainer.stat_silver_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.SilverIncreaseMultiplier (0x31): silver gained (240% = x2.4). 0 = natural.");
+            pf = g_trainer.stat_elitespawn_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Elite Spawn Increase %  (0x27)", &g_trainer.stat_elitespawn_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.EliteSpawnIncrease (0x27): elite spawn rate (170% = x1.7). 0 = natural.");
+            pf = g_trainer.stat_powerupmult_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Powerup Multiplier %  (0x28)", &g_trainer.stat_powerupmult_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.PowerupBoostMultiplier (0x28): powerup strength (240% = x2.4). 0 = natural.");
+            pf = g_trainer.stat_powerupchance_pct < 0.5f ? "natural" : "%.0f%%"; ImGui::SliderFloat("Powerup Drop Chance %  (0x29)", &g_trainer.stat_powerupchance_pct, 0.0f, 5000.0f, pf); hover_tip("Overrides EStat.PowerupChance (0x29): powerup drop chance multiplier (150% = x1.5). 0 = natural.");
             if (ImGui::Button("Reset all stat sliders")) {
                 g_trainer.stat_dmg_pct = g_trainer.stat_aspd_pct = g_trainer.stat_crit_pct = 0.0f;
                 g_trainer.stat_critdmg_pct = g_trainer.stat_movespd_pct = g_trainer.stat_lifesteal_pct = 0.0f;
                 g_trainer.stat_xp_pct = g_trainer.stat_gold_pct = g_trainer.stat_proj = 0.0f;
                 g_trainer.stat_luck_pct = g_trainer.stat_diff_pct = 0.0f;
+                g_trainer.stat_maxhp = g_trainer.stat_hpregen = g_trainer.stat_overheal = g_trainer.stat_shield = 0.0f;
+                g_trainer.stat_armor_pct = g_trainer.stat_evasion_pct = g_trainer.stat_thorns = g_trainer.stat_bounces = 0.0f;
+                g_trainer.stat_size_pct = g_trainer.stat_projspeed_pct = g_trainer.stat_duration_pct = 0.0f;
+                g_trainer.stat_elitedmg_pct = g_trainer.stat_knockback_pct = g_trainer.stat_extra_jumps = 0.0f;
+                g_trainer.stat_jumpheight = g_trainer.stat_pickuprange = g_trainer.stat_silver_pct = 0.0f;
+                g_trainer.stat_elitespawn_pct = g_trainer.stat_powerupmult_pct = g_trainer.stat_powerupchance_pct = 0.0f;
             }
-            hover_tip("Resets all nine stat override sliders to 0 (natural game stats).");
+            hover_tip("Resets all stat override sliders to 0 (natural game stats).");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Favorites")) {
@@ -3908,17 +3968,37 @@ static float __fastcall hkStatsNewGetStat(void* self, int stat, void* a2) {
         bool slider = false;
         switch (stat) {
             // Round to whole percent / integer projectile count (matches UI labels + game rounding).
+            case 0x00: if (g_trainer.stat_maxhp > 0.5f) { ov = roundf(g_trainer.stat_maxhp); slider = true; } break;
+            case 0x01: if (g_trainer.stat_hpregen > 0.5f) { ov = g_trainer.stat_hpregen; slider = true; } break;
+            case 0x2F: if (g_trainer.stat_overheal > 0.5f) { ov = g_trainer.stat_overheal; slider = true; } break;
+            case 0x02: if (g_trainer.stat_shield > 0.5f) { ov = g_trainer.stat_shield; slider = true; } break;
+            case 0x04: if (g_trainer.stat_armor_pct > 0.5f) { ov = roundf(g_trainer.stat_armor_pct) * 0.01f; slider = true; } break;
+            case 0x05: if (g_trainer.stat_evasion_pct > 0.5f) { ov = roundf(g_trainer.stat_evasion_pct) * 0.01f; slider = true; } break;
+            case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = roundf(g_trainer.stat_lifesteal_pct) * 0.01f; slider = true; } break;
+            case 0x03: if (g_trainer.stat_thorns > 0.5f) { ov = g_trainer.stat_thorns; slider = true; } break;
             case 0x0C: if (g_trainer.stat_dmg_pct > 0.5f) { ov = roundf(g_trainer.stat_dmg_pct) * 0.01f; slider = true; } break;
-            case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = roundf(g_trainer.stat_aspd_pct) * 0.01f; slider = true; } break;
             case 0x12: if (g_trainer.stat_crit_pct > 0.5f) { ov = roundf(g_trainer.stat_crit_pct) * 0.01f; slider = true; } break;
             case 0x13: if (g_trainer.stat_critdmg_pct > 0.5f) { ov = roundf(g_trainer.stat_critdmg_pct) * 0.01f; slider = true; } break;
-            case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = roundf(g_trainer.stat_movespd_pct) * 0.01f; slider = true; } break;
-            case 0x11: if (g_trainer.stat_lifesteal_pct > 0.5f) { ov = roundf(g_trainer.stat_lifesteal_pct) * 0.01f; slider = true; } break;
-            case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = roundf(g_trainer.stat_xp_pct) * 0.01f; slider = true; } break;
-            case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = roundf(g_trainer.stat_gold_pct) * 0.01f; slider = true; } break;
+            case 0x0F: if (g_trainer.stat_aspd_pct > 0.5f) { ov = roundf(g_trainer.stat_aspd_pct) * 0.01f; slider = true; } break;
             case 0x10: if (g_trainer.stat_proj > 0.5f) { ov = (float)lroundf(g_trainer.stat_proj); slider = true; } break;
+            case 0x2D: if (g_trainer.stat_bounces > 0.5f) { ov = (float)lroundf(g_trainer.stat_bounces); slider = true; } break;
+            case 0x09: if (g_trainer.stat_size_pct > 0.5f) { ov = roundf(g_trainer.stat_size_pct) * 0.01f; slider = true; } break;
+            case 0x0B: if (g_trainer.stat_projspeed_pct > 0.5f) { ov = roundf(g_trainer.stat_projspeed_pct) * 0.01f; slider = true; } break;
+            case 0x0A: if (g_trainer.stat_duration_pct > 0.5f) { ov = roundf(g_trainer.stat_duration_pct) * 0.01f; slider = true; } break;
+            case 0x17: if (g_trainer.stat_elitedmg_pct > 0.5f) { ov = roundf(g_trainer.stat_elitedmg_pct) * 0.01f; slider = true; } break;
+            case 0x18: if (g_trainer.stat_knockback_pct > 0.5f) { ov = roundf(g_trainer.stat_knockback_pct) * 0.01f; slider = true; } break;
+            case 0x19: if (g_trainer.stat_movespd_pct > 0.5f) { ov = roundf(g_trainer.stat_movespd_pct) * 0.01f; slider = true; } break;
+            case 0x2E: if (g_trainer.stat_extra_jumps > 0.5f) { ov = (float)lroundf(g_trainer.stat_extra_jumps); slider = true; } break;
+            case 0x1A: if (g_trainer.stat_jumpheight > 0.5f) { ov = g_trainer.stat_jumpheight; slider = true; } break;
             case 0x1E: if (g_trainer.stat_luck_pct > 0.5f) { ov = roundf(g_trainer.stat_luck_pct) * 0.01f; slider = true; } break;
             case 0x26: if (g_trainer.stat_diff_pct > 0.5f) { ov = roundf(g_trainer.stat_diff_pct) * 0.01f; slider = true; } break;
+            case 0x1D: if (g_trainer.stat_pickuprange > 0.5f) { ov = g_trainer.stat_pickuprange; slider = true; } break;
+            case 0x20: if (g_trainer.stat_xp_pct > 0.5f) { ov = roundf(g_trainer.stat_xp_pct) * 0.01f; slider = true; } break;
+            case 0x1F: if (g_trainer.stat_gold_pct > 0.5f) { ov = roundf(g_trainer.stat_gold_pct) * 0.01f; slider = true; } break;
+            case 0x31: if (g_trainer.stat_silver_pct > 0.5f) { ov = roundf(g_trainer.stat_silver_pct) * 0.01f; slider = true; } break;
+            case 0x27: if (g_trainer.stat_elitespawn_pct > 0.5f) { ov = roundf(g_trainer.stat_elitespawn_pct) * 0.01f; slider = true; } break;
+            case 0x28: if (g_trainer.stat_powerupmult_pct > 0.5f) { ov = roundf(g_trainer.stat_powerupmult_pct) * 0.01f; slider = true; } break;
+            case 0x29: if (g_trainer.stat_powerupchance_pct > 0.5f) { ov = roundf(g_trainer.stat_powerupchance_pct) * 0.01f; slider = true; } break;
             default: break;
         }
         if (slider) {
