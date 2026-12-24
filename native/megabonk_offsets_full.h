@@ -280,6 +280,7 @@ constexpr uintptr_t MICROWAVE_BUTTON_STARTHOVER_RVA = 0x372C10; // MicrowaveItem
 constexpr uintptr_t MICROWAVE_BUTTON_STOPHOVER_RVA  = 0x372690; // MicrowaveItemButton::StopHover(this)
 constexpr uintptr_t MICROWAVE_BUTTON_SELECT_RVA     = 0x5511D0; // MicrowaveItemButton::SelectUpgrade(this, mi)
 constexpr uintptr_t MICROWAVE_UI_CLOSESCREEN_RVA    = 0x5515D0; // MicrowaveUi::CloseScreen(this, mi)
+constexpr uintptr_t MICROWAVE_UI_ONCLOSE_RVA        = 0x351150; // MicrowaveUi::OnClose(this, mi)
 constexpr uintptr_t TOOLTIPOBJECT_TEXT_OFF      = 0x20; // ToolTipObject.text (Il2CppString*)
 constexpr uintptr_t INV_ITEM_PREFAB_TOOLTIP_OFF = 0x38; // InventoryItemPrefabUI.toolTipObject (ToolTipObject*)
 constexpr uintptr_t MW_BUTTON_ITEMDATA_OFF      = 0x68; // MicrowaveItemButton.itemData (ItemData*)

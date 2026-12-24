@@ -3168,6 +3168,8 @@ static LPVOID g_mw_select_target = nullptr;
 static void (__fastcall* oMwSelectUpgrade)(void*, void*) = nullptr;
 static LPVOID g_mw_closescreen_target = nullptr;
 static void (__fastcall* oMwCloseScreen)(void*, void*) = nullptr;
+static LPVOID g_mw_onclose_target = nullptr;
+static void (__fastcall* oMwOnClose)(void*, void*) = nullptr;
 static LPVOID g_upg_set_target = nullptr;
 static void (__fastcall* oUpgSetUpgrade)(void*, void*, void*) = nullptr;
 static LPVOID g_upg_setitem_target = nullptr;
@@ -3683,6 +3685,8 @@ static HRESULT WINAPI hkResizeBuffers(IDXGISwapChain* sw, UINT bc, UINT w, UINT 
     return oResizeBuffers(sw, bc, w, h, fmt, flags);
 }
 
+static void draw_ui_item_tooltip();
+
 static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     if (InterlockedCompareExchange(&g_unload_requested, 0, 0) ||
         (g_ext_unload_evt && WaitForSingleObject(g_ext_unload_evt, 0) == WAIT_OBJECT_0)) {
@@ -3786,6 +3790,7 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     ImGui::NewFrame();
     if (g_show_menu) draw_menu();
     if (g_show_menu && g_trainer.show_spawn_menu) draw_spawn_menu();
+    if (!g_show_menu) draw_ui_item_tooltip();
     ImGui::Render();
     if (g_rtv) {
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
@@ -4949,6 +4954,168 @@ static std::string build_item_tooltip(int eItem, bool better) {
     return out;
 }
 
+// ---- custom ImGui item tooltip (readable, colored, follows mouse) --------
+static volatile LONG g_ui_tip_item = -1;
+static volatile LONG g_ui_tip_kind = 0; // 1 = microwave button, 2 = pause-menu ToolTipObject
+static uintptr_t g_ui_tip_mw_btn = 0;
+static uintptr_t g_ui_tip_pause_tt = 0;
+static char g_ui_tip_text[4096] = {};
+static int  g_ui_tip_text_len = 0;
+
+static void ui_item_tip_show(int eItem, int kind, uintptr_t mw_btn, uintptr_t pause_tt) {
+    if (eItem < 0 || eItem >= kMbItemCount) { InterlockedExchange(&g_ui_tip_item, -1); return; }
+    std::string t = build_item_tooltip(eItem, g_trainer.better_item_desc);
+    if (t.empty()) { InterlockedExchange(&g_ui_tip_item, -1); return; }
+    int len = (int)t.size();
+    if (len > (int)sizeof(g_ui_tip_text) - 1) len = (int)sizeof(g_ui_tip_text) - 1;
+    memcpy(g_ui_tip_text, t.data(), (size_t)len);
+    g_ui_tip_text[len] = 0;
+    g_ui_tip_text_len = len;
+    g_ui_tip_mw_btn = mw_btn;
+    g_ui_tip_pause_tt = pause_tt;
+    InterlockedExchange(&g_ui_tip_kind, kind);
+    InterlockedExchange(&g_ui_tip_item, eItem);
+}
+
+static void ui_item_tip_clear(int kind) {
+    if (kind != 0 && (int)InterlockedCompareExchange(&g_ui_tip_kind, 0, 0) != kind) return;
+    InterlockedExchange(&g_ui_tip_item, -1);
+    InterlockedExchange(&g_ui_tip_kind, 0);
+    g_ui_tip_mw_btn = 0;
+    g_ui_tip_pause_tt = 0;
+}
+
+static int ui_hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool ui_parse_hex_color(const char* p, ImVec4& out) {
+    if (!p || p[0] != '#') return false;
+    int d[6];
+    for (int i = 0; i < 6; i++) { d[i] = ui_hex_digit(p[1 + i]); if (d[i] < 0) return false; }
+    out = ImVec4(((d[0] * 16 + d[1]) / 255.0f), ((d[2] * 16 + d[3]) / 255.0f),
+                 ((d[4] * 16 + d[5]) / 255.0f), 1.0f);
+    return true;
+}
+
+// Strip TMP markup from one line, picking up an explicit <color=#RRGGBB> if present.
+static void ui_strip_tmp_line(const char* line, std::string& out, ImVec4& col, bool& hasCol) {
+    out.clear();
+    hasCol = false;
+    for (const char* p = line; *p; ) {
+        if (*p == '<') {
+            const char* gt = strchr(p, '>');
+            if (!gt) break;
+            std::string tag(p, (size_t)(gt - p + 1));
+            for (char& ch : tag) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+            if (tag.find("<color=#") == 0) {
+                ImVec4 c;
+                if (ui_parse_hex_color(tag.c_str() + 7, c)) { col = c; hasCol = true; }
+            }
+            p = gt + 1;
+        } else {
+            out += *p++;
+        }
+    }
+}
+
+static void draw_ui_item_tooltip() {
+    if (g_show_menu) return;
+    int item = (int)InterlockedCompareExchange(&g_ui_tip_item, 0, 0);
+    int kind = (int)InterlockedCompareExchange(&g_ui_tip_kind, 0, 0);
+    if (item < 0 || item >= kMbItemCount || kind == 0) return;
+    if (kind == 1) {
+        uintptr_t btn = g_ui_tip_mw_btn;
+        if (!btn || !readable(btn + 0x20, 1) || rd<uint8_t>(btn + 0x20) == 0) { ui_item_tip_clear(1); return; }
+    } else if (kind == 2) {
+        uintptr_t tt = g_ui_tip_pause_tt;
+        if (tt && readable(tt + 0x30, 2) && rd<uint8_t>(tt + 0x30) == 0 && rd<uint8_t>(tt + 0x31) == 0) {
+            ui_item_tip_clear(2); return;
+        }
+    }
+    int len = g_ui_tip_text_len;
+    if (len <= 0 || len >= (int)sizeof(g_ui_tip_text)) return;
+    char text[4096];
+    memcpy(text, g_ui_tip_text, (size_t)len);
+    text[len] = 0;
+
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.MousePos.x < -1000.0f || io.MousePos.y < -1000.0f) return;
+    float maxW = 460.0f;
+    ImVec2 pos(io.MousePos.x + 22.0f, io.MousePos.y + 20.0f);
+    if (pos.x + maxW > io.DisplaySize.x - 8.0f) pos.x = io.MousePos.x - maxW - 12.0f;
+    if (pos.x < 8.0f) pos.x = 8.0f;
+    if (pos.y + 240.0f > io.DisplaySize.y - 8.0f) pos.y = io.DisplaySize.y - 250.0f;
+    if (pos.y < 8.0f) pos.y = 8.0f;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 11));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 4));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.045f, 0.055f, 0.075f, 0.97f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.55f, 0.64f, 0.72f, 0.95f));
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 0.0f), ImVec2(maxW, 560.0f));
+    ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs |
+                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize |
+                          ImGuiWindowFlags_NoScrollbar;
+    ImGui::Begin("##item_tooltip_ui", nullptr, fl);
+    ImGui::SetWindowFontScale(1.18f);
+    const char* p = text;
+    bool firstLine = true;
+    while (*p && p < text + len) {
+        const char* nl = strchr(p, '\n');
+        std::string line = nl ? std::string(p, (size_t)(nl - p)) : std::string(p);
+        ImVec4 col(0.92f, 0.94f, 0.97f, 1.0f);
+        bool hasCol = false;
+        std::string plain;
+        ui_strip_tmp_line(line.c_str(), plain, col, hasCol);
+        // trim trailing CR/spaces
+        while (!plain.empty() && (plain.back() == '\r' || plain.back() == ' ')) plain.pop_back();
+        if (plain.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+        } else if (firstLine) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.84f, 0.38f, 1.0f));
+            ImGui::SetWindowFontScale(1.28f);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
+            ImGui::TextWrapped("%s", plain.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::SetWindowFontScale(1.18f);
+            ImGui::PopStyleColor();
+            firstLine = false;
+        } else {
+            if (hasCol) {
+                // use parsed color
+            } else if (plain[0] == '+') {
+                col = ImVec4(0.49f, 1.0f, 0.61f, 1.0f);
+            } else if (plain[0] == '-') {
+                col = ImVec4(1.0f, 0.42f, 0.42f, 1.0f);
+            } else if (plain.rfind("Wiki", 0) == 0) {
+                col = ImVec4(0.62f, 0.89f, 1.0f, 1.0f);
+            } else if (plain.rfind("DPS", 0) == 0) {
+                col = ImVec4(1.0f, 0.88f, 0.40f, 1.0f);
+            } else if (plain.rfind("Stacks", 0) == 0 || plain.rfind("low value", 0) != std::string::npos ||
+                       plain.rfind("drawback", 0) != std::string::npos || plain.rfind("Note:", 0) == 0) {
+                col = ImVec4(0.68f, 0.73f, 0.80f, 1.0f);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, col);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
+            ImGui::TextWrapped("%s", plain.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(4);
+}
+
 struct ItemTipEntry {
     uintptr_t tt_obj;
     int eItem;
@@ -4980,10 +5147,13 @@ static void item_tip_map_set(uintptr_t tt_obj, int eItem, uintptr_t vanilla_str)
     // the pointer at SetTip time and never overwrite the ToolTipObject.
 }
 
-static int item_tip_lookup_by_text(uintptr_t text) {
+static int item_tip_lookup_by_text(uintptr_t text, uintptr_t* out_tt = nullptr) {
     if (!text) return -1;
     for (int i = 0; i < 64; i++) {
-        if (g_item_tips[i].tt_obj && g_item_tips[i].vanilla_str == text) return g_item_tips[i].eItem;
+        if (g_item_tips[i].tt_obj && g_item_tips[i].vanilla_str == text) {
+            if (out_tt) *out_tt = g_item_tips[i].tt_obj;
+            return g_item_tips[i].eItem;
+        }
     }
     return -1;
 }
@@ -4991,64 +5161,38 @@ static int item_tip_lookup_by_text(uintptr_t text) {
 static uintptr_t g_mw_button_klass = 0;
 static uintptr_t g_mw_hovered_btn = 0;
 static int g_item_tip_log_budget = 20;
+static LPVOID g_tooltip_hidetip_target = nullptr;
+static void (__fastcall* oToolTipHideTip)(void*, void*) = nullptr;
 
 static void microwave_hide_tooltip() {
-    if (!g_mw_hovered_btn) return;
-    uintptr_t tip = get_tooltip_instance();
-    if (tip) {
-        typedef void (__fastcall* HideTipFn)(void*, void*);
-        ((HideTipFn)(g_ga + Off::TOOLTIP_HIDETIP_RVA))((void*)tip, nullptr);
-    }
     g_mw_hovered_btn = 0;
+    ui_item_tip_clear(1);
 }
 
-static void microwave_show_tooltip(void* btn) {
-    if (!btn || !g_trainer.microwave_item_desc || !g_ga) return;
-    uintptr_t itemData = rd<uintptr_t>((uintptr_t)btn + Off::MW_BUTTON_ITEMDATA_OFF);
-    if (!itemData || !readable(itemData + Off::ITEMDATA_ID_OFF, 4)) return;
-    int eItem = rd<int>(itemData + Off::ITEMDATA_ID_OFF);
-    std::string text = build_item_tooltip(eItem, g_trainer.better_item_desc);
-    if (text.empty()) return;
-    uintptr_t tip = get_tooltip_instance();
-    if (!tip) {
-        static bool logged = false;
-        if (!logged) { logged = true; log_line("item tooltip: ToolTip.Instance missing (microwave info box unavailable)"); }
-        return;
-    }
-    void* s = cs_string_new_utf8(text.c_str());
-    if (!s) return;
-    if (oToolTipSetTip) oToolTipSetTip((void*)tip, s, nullptr);
-    if (g_item_tip_log_budget > 0) {
-        g_item_tip_log_budget--;
-        log_line("microwave tooltip: %s (eItem=%d btn=0x%llx better=%d)",
-                 kMbItems[eItem].name, eItem, (unsigned long long)(uintptr_t)btn, g_trainer.better_item_desc ? 1 : 0);
-    }
+static void __fastcall hkToolTipHideTip(void* self, void* method) {
+    if (oToolTipHideTip) oToolTipHideTip(self, method);
+    if ((int)InterlockedCompareExchange(&g_ui_tip_kind, 0, 0) == 2) ui_item_tip_clear(2);
 }
 
 static void __fastcall hkToolTipSetTip(void* self, void* text, void* method) {
-    void* pass = text;
-    if (text && g_trainer.better_item_desc && g_il2cpp_string_new) {
-        int eItem = item_tip_lookup_by_text((uintptr_t)text);
+    if (text && g_trainer.better_item_desc) {
+        uintptr_t tt = 0;
+        int eItem = item_tip_lookup_by_text((uintptr_t)text, &tt);
         if (eItem < 0) {
             // Overlay attached mid-run: pause-menu slots populated before the hooks existed.
             char tbuf[1536];
             if (cs_string_read((uintptr_t)text, tbuf, sizeof(tbuf))) eItem = item_by_tooltip_text(tbuf);
         }
         if (eItem >= 0) {
-            std::string better = build_item_tooltip(eItem, true);
-            if (!better.empty()) {
-                void* ns = cs_string_new_utf8(better.c_str());
-                if (ns) {
-                    pass = ns;
-                    if (g_item_tip_log_budget > 0) {
-                        g_item_tip_log_budget--;
-                        log_line("item tooltip: better description for %s (eItem=%d)", kMbItems[eItem].name, eItem);
-                    }
-                }
+            ui_item_tip_show(eItem, 2, 0, tt);
+            if (g_item_tip_log_budget > 0) {
+                g_item_tip_log_budget--;
+                log_line("item tooltip (ui): %s (eItem=%d)", kMbItems[eItem].name, eItem);
             }
+            return; // suppress the game's TMP tooltip; overlay draws the clean ImGui one
         }
     }
-    if (oToolTipSetTip) oToolTipSetTip(self, pass, method);
+    if (oToolTipSetTip) oToolTipSetTip(self, text, method);
 }
 
 static void __fastcall hkInvSetItem(void* self, void* item, void* method) {
@@ -5082,23 +5226,43 @@ static void __fastcall hkMwStartHover(void* self, void* method) {
     if (!g_mw_button_klass) g_mw_button_klass = il2cpp_class("", "MicrowaveItemButton");
     if (g_mw_button_klass && rd<uintptr_t>((uintptr_t)self) == g_mw_button_klass) {
         g_mw_hovered_btn = (uintptr_t)self;
-        if (g_trainer.microwave_item_desc) microwave_show_tooltip(self);
+        if (g_trainer.microwave_item_desc) {
+            uintptr_t itemData = rd<uintptr_t>((uintptr_t)self + Off::MW_BUTTON_ITEMDATA_OFF);
+            if (itemData && readable(itemData + Off::ITEMDATA_ID_OFF, 4)) {
+                int eItem = rd<int>(itemData + Off::ITEMDATA_ID_OFF);
+                ui_item_tip_show(eItem, 1, (uintptr_t)self, 0);
+                if (g_item_tip_log_budget > 0) {
+                    g_item_tip_log_budget--;
+                    log_line("microwave tooltip (ui): %s (eItem=%d btn=0x%llx better=%d)",
+                             (eItem >= 0 && eItem < kMbItemCount) ? kMbItems[eItem].name : "?",
+                             eItem, (unsigned long long)(uintptr_t)self, g_trainer.better_item_desc ? 1 : 0);
+                }
+            }
+        }
     }
 }
 
 static void __fastcall hkMwStopHover(void* self, void* method) {
     if (oMwStopHover) oMwStopHover(self, method);
-    if (self && g_mw_hovered_btn == (uintptr_t)self) microwave_hide_tooltip();
+    if (self && g_mw_hovered_btn == (uintptr_t)self) {
+        if (g_item_tip_log_budget > 0) { g_item_tip_log_budget--; log_line("microwave stop hover: btn=0x%llx", (unsigned long long)(uintptr_t)self); }
+        microwave_hide_tooltip();
+    }
 }
 
 static void __fastcall hkMwSelectUpgrade(void* self, void* method) {
-    if (g_mw_hovered_btn) microwave_hide_tooltip();
+    microwave_hide_tooltip();
     if (oMwSelectUpgrade) oMwSelectUpgrade(self, method);
 }
 
 static void __fastcall hkMwCloseScreen(void* self, void* method) {
-    if (g_mw_hovered_btn) microwave_hide_tooltip();
+    microwave_hide_tooltip();
     if (oMwCloseScreen) oMwCloseScreen(self, method);
+}
+
+static void __fastcall hkMwOnClose(void* self, void* method) {
+    microwave_hide_tooltip();
+    if (oMwOnClose) oMwOnClose(self, method);
 }
 
 // ---------------------------------------------------------------------------
@@ -5482,8 +5646,9 @@ static bool upg_call_desc(void* cand, int level, void* offer, int rarity, char* 
     uintptr_t itab = rd<uintptr_t>(klass + 0xb0);
     if (!itab || icount == 0 || icount > 256) return false;
     int idx = -1;
+    // Il2CppRuntimeInterfaceOffsetPair[] at klass+0xb0: 16-byte pairs {Il2CppClass* iface, uint32 offset}.
     for (int i = 0; i < (int)icount; i++) {
-        if (rd<uintptr_t>(itab + (uintptr_t)i * 8) == (uintptr_t)g_upg_iface) { idx = i; break; }
+        if (rd<uintptr_t>(itab + (uintptr_t)i * 16) == (uintptr_t)g_upg_iface) { idx = i; break; }
     }
     if (idx < 0) return false;
     uint32_t iface_off = rd<uint32_t>(itab + (uintptr_t)idx * 16 + 8);
@@ -5587,15 +5752,15 @@ static void __fastcall hkEncounterUiOpen(void* self, int encounterType, void* me
     if (oEncUiOpen) oEncUiOpen(self, encounterType, method);
     if (!g_trainer.auto_shrine_upgrade || !g_ga || !self) return;
     uintptr_t offers = rd<uintptr_t>((uintptr_t)self + Off::ENCOUNTER_UI_OFFERS_OFF);
-    if (!offers || !readable(offers + 0x10, 16)) return;
-    uintptr_t items = rd<uintptr_t>(offers + 0x10);
+    // EncounterUi.offers is a managed EncounterOffer[] (Il2CppArray: length +0x18, data +0x20).
+    if (!offers || !readable(offers + 0x18, 8)) return;
     int cnt = rd<int>(offers + 0x18);
-    if (!items || cnt <= 0 || cnt > 16) return;
+    if (cnt <= 0 || cnt > 16) return;
     typedef bool (__fastcall* CanAcceptFn)(void*, void*, void*);
     typedef void* (__fastcall* GetDescFn)(void*, void*);
     int best = -1; float bestScore = -1e30f; char bestDesc[384] = {};
     for (int i = 0; i < cnt; i++) {
-        uintptr_t offer = rd<uintptr_t>(items + 0x20 + (uintptr_t)i * 8);
+        uintptr_t offer = rd<uintptr_t>(offers + 0x20 + (uintptr_t)i * 8);
         if (!offer || !readable(offer, 0x20)) continue;
         uint8_t cbuf[32] = {};
         bool can = ((CanAcceptFn)(g_ga + Off::ENCOUNTER_OFFER_CANACCEPT_RVA))((void*)offer, cbuf, nullptr);
@@ -5739,12 +5904,14 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_boss_final_interact_target) MH_DisableHook(g_boss_final_interact_target);
     if (g_boss_spawner_interact_target) MH_DisableHook(g_boss_spawner_interact_target);
     if (g_tooltip_settip_target) MH_DisableHook(g_tooltip_settip_target);
+    if (g_tooltip_hidetip_target) MH_DisableHook(g_tooltip_hidetip_target);
     if (g_inv_setitem_target) MH_DisableHook(g_inv_setitem_target);
     if (g_inv_setitem_id_target) MH_DisableHook(g_inv_setitem_id_target);
     if (g_mw_starthover_target) MH_DisableHook(g_mw_starthover_target);
     if (g_mw_stophover_target) MH_DisableHook(g_mw_stophover_target);
     if (g_mw_select_target) MH_DisableHook(g_mw_select_target);
     if (g_mw_closescreen_target) MH_DisableHook(g_mw_closescreen_target);
+    if (g_mw_onclose_target) MH_DisableHook(g_mw_onclose_target);
     if (g_upg_set_target) MH_DisableHook(g_upg_set_target);
     if (g_upg_setitem_target) MH_DisableHook(g_upg_setitem_target);
     if (g_upg_shuffle_target) MH_DisableHook(g_upg_shuffle_target);
@@ -5867,6 +6034,8 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s26 = MH_CreateHook(g_boss_spawner_interact_target, (LPVOID)&hkBossSpawnerInteract, (LPVOID*)&oBossSpawnerInteract);
     g_tooltip_settip_target = (LPVOID)(g_ga + Off::TOOLTIP_SETTIP_RVA);
     MH_STATUS s27 = MH_CreateHook(g_tooltip_settip_target, (LPVOID)&hkToolTipSetTip, (LPVOID*)&oToolTipSetTip);
+    g_tooltip_hidetip_target = (LPVOID)(g_ga + Off::TOOLTIP_HIDETIP_RVA);
+    MH_STATUS s42 = MH_CreateHook(g_tooltip_hidetip_target, (LPVOID)&hkToolTipHideTip, (LPVOID*)&oToolTipHideTip);
     g_inv_setitem_target = (LPVOID)(g_ga + Off::INVENTORY_ITEM_SETITEM_RVA);
     MH_STATUS s28 = MH_CreateHook(g_inv_setitem_target, (LPVOID)&hkInvSetItem, (LPVOID*)&oInvSetItem);
     g_inv_setitem_id_target = (LPVOID)(g_ga + Off::INVENTORY_ITEM_SETITEM_ID_RVA);
@@ -5895,17 +6064,19 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s40 = MH_CreateHook(g_encui_open_target, (LPVOID)&hkEncounterUiOpen, (LPVOID*)&oEncUiOpen);
     g_encui_update_target = (LPVOID)(g_ga + Off::ENCOUNTER_UI_UPDATE_RVA);
     MH_STATUS s41 = MH_CreateHook(g_encui_update_target, (LPVOID)&hkEncounterUiUpdate, (LPVOID*)&oEncUiUpdate);
+    g_mw_onclose_target = (LPVOID)(g_ga + Off::MICROWAVE_UI_ONCLOSE_RVA);
+    MH_STATUS s43 = MH_CreateHook(g_mw_onclose_target, (LPVOID)&hkMwOnClose, (LPVOID*)&oMwOnClose);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d upgset=%d upgitem=%d upgshuf=%d upgupd=%d upgauto=%d onlvl=%d encui=%d encuiupd=%d",
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d upgset=%d upgitem=%d upgshuf=%d upgupd=%d upgauto=%d onlvl=%d encui=%d encuiupd=%d tthide=%d mwclose=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
              (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0,
              (int)s27, (int)s28, (int)s29, (int)s30, (int)s31, (int)s32, (int)s33,
-             (int)s34, (int)s39, (int)s35, (int)s36, (int)s37, (int)s38, (int)s40, (int)s41);
+             (int)s34, (int)s39, (int)s35, (int)s36, (int)s37, (int)s38, (int)s40, (int)s41, (int)s42, (int)s43);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
         s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s23 != MH_OK || s24 != MH_OK ||
         s25 != MH_OK || s26 != MH_OK || s27 != MH_OK || s28 != MH_OK || s29 != MH_OK || s30 != MH_OK || s31 != MH_OK ||
-        s32 != MH_OK || s33 != MH_OK || s34 != MH_OK || s39 != MH_OK || s35 != MH_OK || s36 != MH_OK || s37 != MH_OK || s38 != MH_OK || s40 != MH_OK || s41 != MH_OK || s4 != MH_OK) {
+        s32 != MH_OK || s33 != MH_OK || s34 != MH_OK || s39 != MH_OK || s35 != MH_OK || s36 != MH_OK || s37 != MH_OK || s38 != MH_OK || s40 != MH_OK || s41 != MH_OK || s42 != MH_OK || s43 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
