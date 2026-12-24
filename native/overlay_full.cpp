@@ -317,6 +317,8 @@ static void (*g_il2cpp_field_static_get_value)(void*, void*) = nullptr;
 static void* (*g_il2cpp_string_new)(const char*) = nullptr;
 static uint32_t (*g_il2cpp_gchandle_new)(void*, int) = nullptr;
 static void (*g_il2cpp_gchandle_free)(uint32_t) = nullptr;
+static size_t (*g_il2cpp_field_get_offset)(void*) = nullptr;
+static void* g_tmp_image = nullptr;
 static float (__fastcall* g_getTimeScale)() = nullptr;
 static void (__fastcall* g_setTimeScale)(float) = nullptr;
 static INIT_ONCE g_il2cpp_once = INIT_ONCE_STATIC_INIT;
@@ -334,6 +336,7 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
     g_il2cpp_string_new = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_string_new");
     g_il2cpp_gchandle_new = (uint32_t (*)(void*, int))GetProcAddress(ga, "il2cpp_gchandle_new");
     g_il2cpp_gchandle_free = (void (*)(uint32_t))GetProcAddress(ga, "il2cpp_gchandle_free");
+    g_il2cpp_field_get_offset = (size_t (*)(void*))GetProcAddress(ga, "il2cpp_field_get_offset");
     auto resolve_icall = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_resolve_icall");
     if (resolve_icall) {
         g_getTimeScale = (float (__fastcall*)())resolve_icall("UnityEngine.Time::get_timeScale");
@@ -344,13 +347,16 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
         if (dom) {
             void* as = asm_open(dom, "Assembly-CSharp.dll");
             if (as) g_cs_image = asm_image(as);
+            void* tas = asm_open(dom, "Unity.TextMeshPro.dll");
+            if (tas) g_tmp_image = asm_image(tas);
         }
     }
     g_il2cpp_ready = (g_cs_image != nullptr);
-    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p string_new=%p gc=%p/%p",
-             g_il2cpp_ready ? 1 : 0, g_cs_image, (void*)g_il2cpp_class_from_name,
+    log_line("il2cpp init: ready=%d image=%p tmp=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p/%p string_new=%p gc=%p/%p",
+             g_il2cpp_ready ? 1 : 0, g_cs_image, g_tmp_image, (void*)g_il2cpp_class_from_name,
              (void*)g_getTimeScale, (void*)g_setTimeScale,
              (void*)g_il2cpp_class_get_field_from_name, (void*)g_il2cpp_field_static_get_value,
+             (void*)g_il2cpp_field_get_offset,
              (void*)g_il2cpp_string_new, (void*)g_il2cpp_gchandle_new, (void*)g_il2cpp_gchandle_free);
     return TRUE;
 }
@@ -897,6 +903,7 @@ struct Trainer {
     int   max_enemies = 0;        // 0 = natural cap from EnemyManager::GetNumMaxEnemies; 1..1000 = direct cap override (independent of difficulty)
     bool  better_item_desc = true;  // pause-menu item tooltips show accurate megabonkinfo.org description + scaling
     bool  microwave_item_desc = true; // hovering microwave shop items shows the item info box (same game ToolTip)
+    bool  smart_auto_upgrade = true; // auto-pick highest-value level-up card (rarity + stat-aware value)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -1102,7 +1109,7 @@ struct Trainer {
         mix(&free_chests, 1); mix(&free_interactions, 1);
         mix(&max_enemies, 4);
         mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1); mix(&show_spawn_menu, 1);
-        mix(&better_item_desc, 1); mix(&microwave_item_desc, 1);
+        mix(&better_item_desc, 1); mix(&microwave_item_desc, 1); mix(&smart_auto_upgrade, 1);
         mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
         mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
         mix(&stat_proj, 4); mix(&stat_luck_pct, 4); mix(&stat_diff_pct, 4);
@@ -1146,6 +1153,7 @@ struct Trainer {
             else if (!strcmp(key, "show_spawn_menu")) show_spawn_menu = iv != 0;
             else if (!strcmp(key, "better_desc")) better_item_desc = iv != 0;
             else if (!strcmp(key, "mw_desc")) microwave_item_desc = iv != 0;
+            else if (!strcmp(key, "smart_auto_upgrade")) smart_auto_upgrade = iv != 0;
             // legacy keys (old main-menu Difficulty/Luck) migrate into the stat overrides
             else if (!strcmp(key, "enemy_difficulty")) stat_diff_pct = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) stat_luck_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
@@ -1183,11 +1191,11 @@ struct Trainer {
             else if (!strcmp(key, "stat_proj")) stat_proj = fminf(30.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d smartup=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                  damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                 block_uploads ? 1 : 0, spoofer ? 1 : 0, better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0);
+                 block_uploads ? 1 : 0, spoofer ? 1 : 0, better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0);
         log_line("settings stats loaded: dmg=%.0f aspd=%.0f crit=%.0f critdmg=%.0f move=%.0f ls=%.0f xp=%.0f gold=%.0f proj=%.0f luck=%.0f diff=%.0f (0=natural)",
                  stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                  stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct);
@@ -1198,12 +1206,12 @@ struct Trainer {
         build_overlay_paths();
         FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"w") : nullptr;
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nsmart_auto_upgrade=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                 block_uploads ? 1 : 0, spoofer ? 1 : 0, show_spawn_menu ? 1 : 0,
-                better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0,
+                better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0,
                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                 stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct,
                 stat_maxhp, stat_hpregen, stat_overheal, stat_shield, stat_armor_pct, stat_evasion_pct,
@@ -3197,6 +3205,16 @@ static LPVOID g_mw_select_target = nullptr;
 static void (__fastcall* oMwSelectUpgrade)(void*, void*) = nullptr;
 static LPVOID g_mw_closescreen_target = nullptr;
 static void (__fastcall* oMwCloseScreen)(void*, void*) = nullptr;
+static LPVOID g_upg_set_target = nullptr;
+static void (__fastcall* oUpgSetUpgrade)(void*, void*, void*) = nullptr;
+static LPVOID g_upg_shuffle_target = nullptr;
+static void (__fastcall* oUpgShuffle)(void*, int, void*) = nullptr;
+static LPVOID g_upg_update_target = nullptr;
+static void (__fastcall* oUpgUpdate)(void*, void*) = nullptr;
+static LPVOID g_upg_autoselect_target = nullptr;
+static void (__fastcall* oUpgAutoSelect)(void*, void*) = nullptr;
+static LPVOID g_enc_onlevelup_target = nullptr;
+static void (__fastcall* oEncOnLevelUp)(void*, int, void*) = nullptr;
 static PVOID g_veh_handle = nullptr;
 static void* g_diupdate_orig = nullptr;
 
@@ -3636,6 +3654,8 @@ static void draw_menu() {
     hover_tip("Item tooltips show accurate megabonkinfo.org v1.0.69 descriptions and scaling details instead of the game's vague/short description.");
     ImGui::Checkbox("Show item info in microwave", &g_trainer.microwave_item_desc);
     hover_tip("Hovering an item in the microwave shop shows the same game info box as the pause menu (with Better item descriptions details when enabled).");
+    ImGui::Checkbox("Smart auto-upgrade", &g_trainer.smart_auto_upgrade);
+    hover_tip("Automatically picks the best level-up upgrade card after ~0.7s. Score = rarity grade multiplier squared x stat-aware effect value. God mode makes health/defense/life-preserving upgrades near-worthless; active speed cheat makes movement speed upgrades near-worthless; overridden stats lower their own value; offensive/proc upgrades stay prioritized. Also overrides the game's built-in auto-select setting so the picker is ranked by this score.");
     ImGui::Checkbox("Auto-charge shrines", &g_trainer.shrine_charge);
     hover_tip("Every live ChargeShrine thinks you are inside its zone, so all of them charge and complete automatically (each pops its reward encounter).");
     ImGui::Checkbox("Perma Stonks", &g_trainer.perma_stonks);
@@ -4825,6 +4845,283 @@ static void __fastcall hkMwCloseScreen(void* self, void* method) {
     if (oMwCloseScreen) oMwCloseScreen(self, method);
 }
 
+// ---------------------------------------------------------------------------
+// Smart auto-upgrade: capture level-up upgrade cards and pick the best-value card
+// ~0.7s after offers appear. Score = rarity multiplier^2 * stat-aware effect value.
+// God mode makes health/defense/life-preserving upgrades near-worthless; active speed
+// cheat makes movement-speed upgrades near-worthless; overridden stats lower own value.
+// ---------------------------------------------------------------------------
+static void* g_upg_ub_klass = nullptr;
+static void* g_upg_tmp_klass = nullptr;
+static int g_upg_off_name = -1, g_upg_off_desc = -1, g_upg_off_level = -1, g_upg_off_rarity_txt = -1;
+static int g_upg_off_rarity = -1, g_upg_off_picker = -1, g_upg_off_isitem = -1, g_upg_off_mtext = -1;
+static bool g_upg_ui_ready = false, g_upg_ui_logged = false;
+
+static int il2cpp_field_offset(void* klass, const char* name) {
+    if (!klass || !g_il2cpp_class_get_field_from_name || !g_il2cpp_field_get_offset) return -1;
+    void* f = g_il2cpp_class_get_field_from_name(klass, name);
+    if (!f) return -1;
+    size_t off = g_il2cpp_field_get_offset(f);
+    if (off == 0 || off > 0x2000) return -1;
+    return (int)off;
+}
+
+static void ensure_upgrade_ui() {
+    if (g_upg_ui_ready) return;
+    if (!g_upg_ub_klass) g_upg_ub_klass = (void*)il2cpp_class("", "UpgradeButton");
+    if (!g_upg_tmp_klass && g_tmp_image && g_il2cpp_class_from_name)
+        g_upg_tmp_klass = g_il2cpp_class_from_name(g_tmp_image, "TMPro", "TMP_Text");
+    g_upg_off_name = il2cpp_field_offset(g_upg_ub_klass, "t_name");
+    g_upg_off_desc = il2cpp_field_offset(g_upg_ub_klass, "t_description");
+    g_upg_off_level = il2cpp_field_offset(g_upg_ub_klass, "t_level");
+    g_upg_off_rarity_txt = il2cpp_field_offset(g_upg_ub_klass, "t_rarity");
+    g_upg_off_rarity = il2cpp_field_offset(g_upg_ub_klass, "rarity");
+    g_upg_off_picker = il2cpp_field_offset(g_upg_ub_klass, "upgradePicker");
+    g_upg_off_isitem = il2cpp_field_offset(g_upg_ub_klass, "isItem");
+    g_upg_off_mtext = il2cpp_field_offset(g_upg_tmp_klass, "m_text");
+    if (!g_upg_ui_logged) {
+        g_upg_ui_logged = true;
+        log_line("auto-upgrade ui: ub=%p tmp=%p offsets name=%d desc=%d level=%d rarityTxt=%d rarity=%d picker=%d isItem=%d mtext=%d",
+                 g_upg_ub_klass, g_upg_tmp_klass, g_upg_off_name, g_upg_off_desc, g_upg_off_level,
+                 g_upg_off_rarity_txt, g_upg_off_rarity, g_upg_off_picker, g_upg_off_isitem, g_upg_off_mtext);
+    }
+    g_upg_ui_ready = (g_upg_off_name > 0 && g_upg_off_desc > 0 && g_upg_off_mtext > 0);
+}
+
+static bool read_upg_tmp_text(int field_off, uintptr_t button, char* out, size_t cap) {
+    if (!out || cap < 2) return false;
+    out[0] = 0;
+    if (field_off <= 0 || g_upg_off_mtext <= 0 || !button) return false;
+    if (!readable(button + (uintptr_t)field_off, 8)) return false;
+    uintptr_t comp = rd<uintptr_t>(button + (uintptr_t)field_off);
+    if (!comp || !readable(comp + (uintptr_t)g_upg_off_mtext, 8)) return false;
+    uintptr_t str = rd<uintptr_t>(comp + (uintptr_t)g_upg_off_mtext);
+    return str && cs_string_read(str, out, cap);
+}
+
+static float upg_rarity_mult(int r) {
+    if (r >= 5) return 2.0f;
+    if (r == 4) return 1.6f;
+    if (r == 3) return 1.4f;
+    if (r == 2) return 1.2f;
+    return 1.0f;
+}
+
+static bool upg_has(const char* low, const char* key) {
+    return low && key && strstr(low, key) != nullptr;
+}
+
+static float upg_first_number(const char* s) {
+    if (!s) return 0.0f;
+    for (const char* p = s; *p; p++) {
+        if (*p >= '0' && *p <= '9') {
+            char* end = nullptr;
+            float v = strtof(p, &end);
+            if (end != p && v > 0.0f) return v;
+        }
+    }
+    return 0.0f;
+}
+
+static float upg_score_card(const char* name, const char* desc, int rarity) {
+    char low[640];
+    snprintf(low, sizeof(low), "%s %s", name ? name : "", desc ? desc : "");
+    for (char* p = low; *p; ++p) if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - ('A' - 'a'));
+
+    bool has_damage_word = upg_has(low, "damage") || upg_has(low, "attack speed") || upg_has(low, "crit");
+    bool life_key = upg_has(low, "max health") || upg_has(low, "max hp") || upg_has(low, "hp regen") ||
+                    upg_has(low, "health regen") || upg_has(low, "lifesteal") || upg_has(low, "life steal") ||
+                    upg_has(low, "lifesteal") || upg_has(low, "heal") || upg_has(low, "overheal") ||
+                    upg_has(low, "shield") || upg_has(low, "armor") || upg_has(low, "evasion") ||
+                    upg_has(low, "invulnerab") || upg_has(low, "damage taken") || upg_has(low, "surviv") ||
+                    upg_has(low, "revive");
+    bool life_only = (life_key || upg_has(low, " health") || upg_has(low, " hp")) &&
+                     !(has_damage_word && !upg_has(low, "damage taken") && !upg_has(low, "max health") &&
+                       !upg_has(low, "max hp") && !upg_has(low, "hp regen") && !upg_has(low, "health regen") &&
+                       !upg_has(low, "lifesteal") && !upg_has(low, "life steal") && !upg_has(low, "heal"));
+    bool move = upg_has(low, "movement speed") || upg_has(low, "move speed") || upg_has(low, "sprint") ||
+                upg_has(low, "slide") || upg_has(low, "jump height") || upg_has(low, "jump force") ||
+                upg_has(low, "air control") || upg_has(low, "movement");
+    bool pickup = upg_has(low, "pickup");
+    bool economy = upg_has(low, "gold") || upg_has(low, " xp") || upg_has(low, "experience") ||
+                   upg_has(low, "luck") || upg_has(low, "silver") || upg_has(low, "elite spawn") ||
+                   upg_has(low, "difficulty") || upg_has(low, "chest");
+    bool thorns = upg_has(low, "thorns");
+    bool offense = upg_has(low, "damage") || upg_has(low, "attack speed") || upg_has(low, "attack rate") ||
+                   upg_has(low, "crit") || upg_has(low, "projectile") || upg_has(low, "area") ||
+                   upg_has(low, "size") || upg_has(low, "duration") || upg_has(low, "cooldown") ||
+                   upg_has(low, "bounce") || upg_has(low, "pierce") || upg_has(low, "poison") ||
+                   upg_has(low, "burn") || upg_has(low, "lightning") || upg_has(low, "chain") ||
+                   upg_has(low, "proc") || upg_has(low, "explos") || upg_has(low, "knockback") ||
+                   upg_has(low, "chance");
+
+    float weight = 0.85f;
+    const char* category = "generic";
+    if (move) {
+        weight = 0.95f;
+        if (g_trainer.speed > 1.05f || g_trainer.stat_movespd_pct > 0.5f) weight *= 0.03f;
+        if (g_trainer.bunnyhop) weight *= 0.85f;
+        category = "move";
+    } else if (pickup) {
+        weight = 0.45f;
+        if (g_trainer.pickup > 0.5f || g_trainer.stat_pickuprange > 0.5f) weight *= 0.05f;
+        category = "pickup";
+    } else if (life_only) {
+        weight = 0.90f;
+        if (g_trainer.god_mode) weight *= 0.02f;
+        if (g_trainer.stat_maxhp > 0.5f || g_trainer.stat_hpregen > 0.5f || g_trainer.stat_lifesteal_pct > 0.5f)
+            weight *= 0.6f;
+        category = "life";
+    } else if (thorns) {
+        weight = g_trainer.god_mode ? 0.25f : 0.8f;
+        category = "thorns";
+    } else if (economy) {
+        weight = 0.55f;
+        if (g_trainer.stat_gold_pct > 0.5f || g_trainer.stat_xp_pct > 0.5f || g_trainer.stat_luck_pct > 0.5f)
+            weight *= 0.25f;
+        category = "economy";
+    } else if (offense) {
+        weight = 1.25f;
+        if (g_trainer.stat_dmg_pct > 50.0f) weight *= 0.85f;
+        if (upg_has(low, "projectile")) weight *= 1.4f;
+        category = "offense";
+    }
+    float effect = upg_first_number(desc && desc[0] ? desc : name);
+    if (effect <= 0.0f) effect = 10.0f;
+    if (effect > 100.0f) effect = 100.0f;
+    float mult = upg_rarity_mult(rarity);
+    float score = effect * weight * mult * mult;
+    (void)category;
+    return score;
+}
+
+struct AutoUpgradeCard {
+    uintptr_t button;
+    int rarity;
+    float score;
+    char name[96];
+    char desc[256];
+};
+static AutoUpgradeCard g_auto_cards[8] = {};
+static int g_auto_card_count = 0;
+static uintptr_t g_auto_pick_picker = 0;
+static uint64_t g_auto_pick_ready_ms = 0;
+static bool g_auto_pick_pending = false;
+static int g_auto_card_log_budget = 90;
+static int g_auto_pick_log_budget = 30;
+static uintptr_t g_onlevelup_self = 0;
+static bool g_in_onlevelup = false;
+
+static void upg_sanitize(char* s) {
+    if (!s) return;
+    for (char* p = s; *p; p++) if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
+}
+
+static void __fastcall hkUpgradePickerShuffle(void* self, int encounterType, void* method) {
+    if (g_trainer.smart_auto_upgrade && encounterType == 0) {
+        g_auto_card_count = 0;
+        g_auto_pick_pending = false;
+        g_auto_pick_picker = (uintptr_t)self;
+        g_auto_pick_ready_ms = 0;
+    }
+    if (oUpgShuffle) oUpgShuffle(self, encounterType, method);
+}
+
+static void __fastcall hkUpgradeButtonSetUpgrade(void* self, void* upgrade, void* method) {
+    if (oUpgSetUpgrade) oUpgSetUpgrade(self, upgrade, method);
+    if (!g_trainer.smart_auto_upgrade || !g_ga || !self) return;
+    ensure_upgrade_ui();
+    int off_picker = g_upg_off_picker > 0 ? g_upg_off_picker : (int)Off::UPGRADE_BUTTON_PICKER_FIELD;
+    int off_rarity = g_upg_off_rarity > 0 ? g_upg_off_rarity : (int)Off::UPGRADE_BUTTON_RARITY_FIELD;
+    if (!readable((uintptr_t)self + off_picker, 8)) return;
+    uintptr_t picker = rd<uintptr_t>((uintptr_t)self + (uintptr_t)off_picker);
+    if (!picker) return;
+    if (readable(picker + Off::UPGRADE_PICKER_ENCOUNTER_FIELD, 4) &&
+        rd<int>(picker + Off::UPGRADE_PICKER_ENCOUNTER_FIELD) != 0) return;
+    if (g_auto_pick_picker && g_auto_pick_picker != picker) g_auto_card_count = 0;
+    g_auto_pick_picker = picker;
+
+    int rarity = readable((uintptr_t)self + off_rarity, 4) ? rd<int>((uintptr_t)self + (uintptr_t)off_rarity) : 0;
+    if (rarity < 0) rarity = 0;
+    if (rarity > 5) rarity = 5;
+    char name[96] = {}, desc[256] = {};
+    read_upg_tmp_text(g_upg_off_name, (uintptr_t)self, name, sizeof(name));
+    read_upg_tmp_text(g_upg_off_desc, (uintptr_t)self, desc, sizeof(desc));
+    upg_sanitize(name);
+    upg_sanitize(desc);
+    float score = upg_score_card(name, desc, rarity);
+
+    int slot = -1;
+    for (int i = 0; i < g_auto_card_count; i++) if (g_auto_cards[i].button == (uintptr_t)self) { slot = i; break; }
+    if (slot < 0) {
+        if (g_auto_card_count >= 8) return;
+        slot = g_auto_card_count++;
+    }
+    g_auto_cards[slot].button = (uintptr_t)self;
+    g_auto_cards[slot].rarity = rarity;
+    g_auto_cards[slot].score = score;
+    snprintf(g_auto_cards[slot].name, sizeof(g_auto_cards[slot].name), "%s", name);
+    snprintf(g_auto_cards[slot].desc, sizeof(g_auto_cards[slot].desc), "%s", desc);
+    g_auto_pick_ready_ms = GetTickCount64() + 700;
+    g_auto_pick_pending = true;
+    if (g_auto_card_log_budget > 0) {
+        g_auto_card_log_budget--;
+        log_line("auto-upgrade card: rarity=%d score=%.2f name='%s' desc='%s'",
+                 rarity, score, name, desc);
+    }
+}
+
+static void __fastcall hkUpgradePickerUpdate(void* self, void* method) {
+    if (oUpgUpdate) oUpgUpdate(self, method);
+    if (!g_trainer.smart_auto_upgrade || !g_ga || !g_auto_pick_pending) return;
+    if ((uintptr_t)self != g_auto_pick_picker) return;
+    if (GetTickCount64() < g_auto_pick_ready_ms) return;
+    if (g_auto_card_count <= 0) { g_auto_pick_pending = false; return; }
+    int best = -1;
+    for (int i = 0; i < g_auto_card_count; i++) {
+        if (best < 0 || g_auto_cards[i].score > g_auto_cards[best].score ||
+            (g_auto_cards[i].score == g_auto_cards[best].score && g_auto_cards[i].rarity > g_auto_cards[best].rarity))
+            best = i;
+    }
+    g_auto_pick_pending = false;
+    if (best < 0) return;
+    AutoUpgradeCard chosen = g_auto_cards[best];
+    if (!chosen.button || !readable(chosen.button, 0x20)) return;
+    if (g_auto_pick_log_budget > 0) {
+        g_auto_pick_log_budget--;
+        log_line("smart auto-upgrade: pick '%s' rarity=%d score=%.2f (of %d) desc='%s'",
+                 chosen.name, chosen.rarity, chosen.score, g_auto_card_count, chosen.desc);
+    }
+    typedef void (__fastcall* UpgradeButtonSelectFn)(void*, void*);
+    ((UpgradeButtonSelectFn)(g_ga + Off::UPGRADE_BUTTON_SELECT_RVA))((void*)chosen.button, nullptr);
+}
+
+static void __fastcall hkUpgradePickerAutoSelect(void* self, void* method) {
+    if (g_trainer.smart_auto_upgrade && g_in_onlevelup && g_onlevelup_self && g_ga) {
+        // Game's built-in auto-select bypasses the picker UI (fresh random rolls + direct
+        // AddUpgrade). Redirect to EncounterWindows.AddEncounter so the normal level-up picker
+        // opens; our SetUpgrade/Update hooks then score and pick the best displayed card.
+        typedef void (__fastcall* AddEncounterFn)(void*, int, void*);
+        ((AddEncounterFn)(g_ga + Off::ENCOUNTER_WINDOWS_ADDENCOUNTER_RVA))((void*)g_onlevelup_self, 0, nullptr);
+        if (g_auto_pick_log_budget > 0) {
+            g_auto_pick_log_budget--;
+            log_line("smart auto-upgrade: game auto-select redirected to picker UI");
+        }
+        return;
+    }
+    if (oUpgAutoSelect) oUpgAutoSelect(self, method);
+}
+
+static void __fastcall hkEncounterOnLevelUp(void* self, int level, void* method) {
+    uintptr_t prev_self = g_onlevelup_self;
+    bool prev_in = g_in_onlevelup;
+    g_onlevelup_self = (uintptr_t)self;
+    g_in_onlevelup = true;
+    if (oEncOnLevelUp) oEncOnLevelUp(self, level, method);
+    g_onlevelup_self = prev_self;
+    g_in_onlevelup = prev_in;
+}
+
 // PlayerHealth::PlayerDied(this, mi): called from PlayerHealth::Damage when hp <= 0 and from
 // CheckDead. God mode clamps HP to 1 and suppresses the death instead of patching Damage out:
 // hit/evasion/armor/on-damage events already ran normally before this point.
@@ -4920,6 +5217,11 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_mw_stophover_target) MH_DisableHook(g_mw_stophover_target);
     if (g_mw_select_target) MH_DisableHook(g_mw_select_target);
     if (g_mw_closescreen_target) MH_DisableHook(g_mw_closescreen_target);
+    if (g_upg_set_target) MH_DisableHook(g_upg_set_target);
+    if (g_upg_shuffle_target) MH_DisableHook(g_upg_shuffle_target);
+    if (g_upg_update_target) MH_DisableHook(g_upg_update_target);
+    if (g_upg_autoselect_target) MH_DisableHook(g_upg_autoselect_target);
+    if (g_enc_onlevelup_target) MH_DisableHook(g_enc_onlevelup_target);
     if (g_veh_handle) { RemoveVectoredExceptionHandler(g_veh_handle); g_veh_handle = nullptr; }
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
@@ -5046,16 +5348,27 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s32 = MH_CreateHook(g_mw_select_target, (LPVOID)&hkMwSelectUpgrade, (LPVOID*)&oMwSelectUpgrade);
     g_mw_closescreen_target = (LPVOID)(g_ga + Off::MICROWAVE_UI_CLOSESCREEN_RVA);
     MH_STATUS s33 = MH_CreateHook(g_mw_closescreen_target, (LPVOID)&hkMwCloseScreen, (LPVOID*)&oMwCloseScreen);
+    g_upg_set_target = (LPVOID)(g_ga + Off::UPGRADE_BUTTON_SETUPGRADE_RVA);
+    MH_STATUS s34 = MH_CreateHook(g_upg_set_target, (LPVOID)&hkUpgradeButtonSetUpgrade, (LPVOID*)&oUpgSetUpgrade);
+    g_upg_shuffle_target = (LPVOID)(g_ga + Off::UPGRADE_PICKER_SHUFFLE_RVA);
+    MH_STATUS s35 = MH_CreateHook(g_upg_shuffle_target, (LPVOID)&hkUpgradePickerShuffle, (LPVOID*)&oUpgShuffle);
+    g_upg_update_target = (LPVOID)(g_ga + Off::UPGRADE_PICKER_UPDATE_RVA);
+    MH_STATUS s36 = MH_CreateHook(g_upg_update_target, (LPVOID)&hkUpgradePickerUpdate, (LPVOID*)&oUpgUpdate);
+    g_upg_autoselect_target = (LPVOID)(g_ga + Off::UPGRADE_PICKER_AUTOSELECT_RVA);
+    MH_STATUS s37 = MH_CreateHook(g_upg_autoselect_target, (LPVOID)&hkUpgradePickerAutoSelect, (LPVOID*)&oUpgAutoSelect);
+    g_enc_onlevelup_target = (LPVOID)(g_ga + Off::ENCOUNTER_WINDOWS_ONLEVELUP_RVA);
+    MH_STATUS s38 = MH_CreateHook(g_enc_onlevelup_target, (LPVOID)&hkEncounterOnLevelUp, (LPVOID*)&oEncOnLevelUp);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d",
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d upgset=%d upgshuf=%d upgupd=%d upgauto=%d onlvl=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
              (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0,
-             (int)s27, (int)s28, (int)s29, (int)s30, (int)s31, (int)s32, (int)s33);
+             (int)s27, (int)s28, (int)s29, (int)s30, (int)s31, (int)s32, (int)s33,
+             (int)s34, (int)s35, (int)s36, (int)s37, (int)s38);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
         s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s23 != MH_OK || s24 != MH_OK ||
         s25 != MH_OK || s26 != MH_OK || s27 != MH_OK || s28 != MH_OK || s29 != MH_OK || s30 != MH_OK || s31 != MH_OK ||
-        s32 != MH_OK || s33 != MH_OK || s4 != MH_OK) {
+        s32 != MH_OK || s33 != MH_OK || s34 != MH_OK || s35 != MH_OK || s36 != MH_OK || s37 != MH_OK || s38 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
@@ -5070,6 +5383,7 @@ static DWORD WINAPI init_thread(LPVOID) {
     if (g_scan_stop_evt) {
         g_scan_thread = CreateThread(nullptr, 0, scanner_thread, nullptr, 0, nullptr);
     }
+    ensure_upgrade_ui();
     return 0;
 }
 

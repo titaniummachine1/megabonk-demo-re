@@ -282,6 +282,19 @@ constexpr uintptr_t TOOLTIPOBJECT_TEXT_OFF      = 0x20; // ToolTipObject.text (I
 constexpr uintptr_t INV_ITEM_PREFAB_TOOLTIP_OFF = 0x38; // InventoryItemPrefabUI.toolTipObject (ToolTipObject*)
 constexpr uintptr_t MW_BUTTON_ITEMDATA_OFF      = 0x68; // MicrowaveItemButton.itemData (ItemData*)
 
+// Smart auto-upgrade: capture level-up cards and pick the highest-value offer.
+constexpr uintptr_t UPGRADE_BUTTON_SETUPGRADE_RVA = 0x55F890; // UpgradeButton.SetUpgrade(this, upgrade, mi)
+constexpr uintptr_t UPGRADE_BUTTON_SELECT_RVA     = 0x55F0A0; // UpgradeButton.SelectUpgrade(this, mi)
+constexpr uintptr_t UPGRADE_PICKER_SHUFFLE_RVA    = 0x561870; // UpgradePicker.ShuffleUpgrades(this, encounterType, mi)
+constexpr uintptr_t UPGRADE_PICKER_UPDATE_RVA     = 0x561E60; // UpgradePicker.Update(this, mi)
+constexpr uintptr_t UPGRADE_PICKER_AUTOSELECT_RVA = 0x560BE0; // UpgradePicker.AutoSelectUpgrade(this, mi)
+constexpr uintptr_t ENCOUNTER_WINDOWS_ONLEVELUP_RVA = 0x3E02B0; // EncounterWindows.OnLevelUp(this, level, mi)
+constexpr uintptr_t ENCOUNTER_WINDOWS_ADDENCOUNTER_RVA = 0x3DF700; // EncounterWindows.AddEncounter(this, type, mi)
+constexpr uintptr_t UPGRADE_BUTTON_PICKER_FIELD   = 0xB8; // UpgradeButton.upgradePicker
+constexpr uintptr_t UPGRADE_BUTTON_ISITEM_FIELD   = 0xC8; // UpgradeButton.isItem
+constexpr uintptr_t UPGRADE_BUTTON_RARITY_FIELD   = 0xD8; // UpgradeButton.rarity (int)
+constexpr uintptr_t UPGRADE_PICKER_ENCOUNTER_FIELD = 0x40; // UpgradePicker.encounterType (0 = level-up)
+
 // Safety guard ("anti-snitch"): leaderboard upload gates + Sus::CheckMods. Applied at init and
 // intentionally left in place after overlay unload (persists until game restart).
 constexpr uintptr_t UPLOAD_SCORE_RVA           = 0x3E2820; // Leaderboards::UploadScore
