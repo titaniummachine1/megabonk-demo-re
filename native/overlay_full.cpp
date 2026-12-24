@@ -315,8 +315,6 @@ static void* (*g_il2cpp_class_from_name)(void*, const char*, const char*) = null
 static void* (*g_il2cpp_class_get_field_from_name)(void*, const char*) = nullptr;
 static void (*g_il2cpp_field_static_get_value)(void*, void*) = nullptr;
 static void* (*g_il2cpp_string_new)(const char*) = nullptr;
-static uint32_t (*g_il2cpp_gchandle_new)(void*, int) = nullptr;
-static void (*g_il2cpp_gchandle_free)(uint32_t) = nullptr;
 static size_t (*g_il2cpp_field_get_offset)(void*) = nullptr;
 static void* g_tmp_image = nullptr;
 static float (__fastcall* g_getTimeScale)() = nullptr;
@@ -334,8 +332,6 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
     g_il2cpp_class_get_field_from_name = (void* (*)(void*, const char*))GetProcAddress(ga, "il2cpp_class_get_field_from_name");
     g_il2cpp_field_static_get_value = (void (*)(void*, void*))GetProcAddress(ga, "il2cpp_field_static_get_value");
     g_il2cpp_string_new = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_string_new");
-    g_il2cpp_gchandle_new = (uint32_t (*)(void*, int))GetProcAddress(ga, "il2cpp_gchandle_new");
-    g_il2cpp_gchandle_free = (void (*)(uint32_t))GetProcAddress(ga, "il2cpp_gchandle_free");
     g_il2cpp_field_get_offset = (size_t (*)(void*))GetProcAddress(ga, "il2cpp_field_get_offset");
     auto resolve_icall = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_resolve_icall");
     if (resolve_icall) {
@@ -352,12 +348,12 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
         }
     }
     g_il2cpp_ready = (g_cs_image != nullptr);
-    log_line("il2cpp init: ready=%d image=%p tmp=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p/%p string_new=%p gc=%p/%p",
+    log_line("il2cpp init: ready=%d image=%p tmp=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p/%p string_new=%p",
              g_il2cpp_ready ? 1 : 0, g_cs_image, g_tmp_image, (void*)g_il2cpp_class_from_name,
              (void*)g_getTimeScale, (void*)g_setTimeScale,
              (void*)g_il2cpp_class_get_field_from_name, (void*)g_il2cpp_field_static_get_value,
              (void*)g_il2cpp_field_get_offset,
-             (void*)g_il2cpp_string_new, (void*)g_il2cpp_gchandle_new, (void*)g_il2cpp_gchandle_free);
+             (void*)g_il2cpp_string_new);
     return TRUE;
 }
 
@@ -886,7 +882,6 @@ struct Trainer {
     float speed = 2.0f;
     float interact = 100.0f;
     float pickup = 500.0f;
-    bool  skip_chests = true;
     bool  pause_on_menu = false;
     bool  auto_freebies = true;   // auto-collect free interactables (pots, shrines, keys, ...)
     bool  enemy_noclip = true;    // disable Player<->Enemy collision (enemies don't push/hit by contact)
@@ -1103,7 +1098,7 @@ struct Trainer {
             for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
         };
         mix(&god_mode, 1); mix(&speed, 4); mix(&interact, 4); mix(&pickup, 4);
-        mix(&skip_chests, 1); mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
+        mix(&pause_on_menu, 1); mix(&auto_freebies, 1);
         mix(&enemy_noclip, 1); mix(&shrine_charge, 1); mix(&smart_interact, 1);
         mix(&damage_mult, 4); mix(&perma_stonks, 1); mix(&bunnyhop, 1);
         mix(&free_chests, 1); mix(&free_interactions, 1);
@@ -1136,7 +1131,6 @@ struct Trainer {
             else if (!strcmp(key, "speed")) speed = fminf(10.0f, fmaxf(1.0f, fv));
             else if (!strcmp(key, "interact")) interact = fminf(2000.0f, fmaxf(1.0f, fv));
             else if (!strcmp(key, "pickup")) pickup = fminf(2000.0f, fmaxf(0.0f, fv));
-            else if (!strcmp(key, "skip_chests")) skip_chests = iv != 0;
             else if (!strcmp(key, "pause_on_menu")) pause_on_menu = iv != 0;
             else if (!strcmp(key, "auto_freebies")) auto_freebies = iv != 0;
             else if (!strcmp(key, "enemy_noclip")) enemy_noclip = iv != 0;
@@ -1191,8 +1185,8 @@ struct Trainer {
             else if (!strcmp(key, "stat_proj")) stat_proj = fminf(30.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d smartup=%d",
-                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d smartup=%d",
+                 god_mode ? 1 : 0, speed, interact, pickup, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                  damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                  block_uploads ? 1 : 0, spoofer ? 1 : 0, better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0);
@@ -1206,8 +1200,8 @@ struct Trainer {
         build_overlay_paths();
         FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"w") : nullptr;
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nsmart_auto_upgrade=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
-                god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nsmart_auto_upgrade=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
+                god_mode ? 1 : 0, speed, interact, pickup, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                 block_uploads ? 1 : 0, spoofer ? 1 : 0, show_spawn_menu ? 1 : 0,
@@ -1615,52 +1609,20 @@ struct Trainer {
         }
     }
 
-    void apply_chests(uint64_t now) {
-        if (!skip_chests) { if (chest_patched) unpatch_chests(); return; }
-        if (chest_patched) return;
-        if (now - last_chest_scan < 2000) return;
-        last_chest_scan = now;
-        if (!chest_klass) return;
+    // Unaffordable chests are handled by the universal Smart E priority (skipped/cleared last)
+    // and auto-open's own CanAfford check; no global InteractableChest vtable patch is needed.
+    void restore_legacy_chest_patch_once() {
+        if (chest_patched) { unpatch_chests(); return; }
+        if (!g_ga || !chest_klass) return;
         uintptr_t slot = chest_klass + Off::CHEST_VTABLE_CANINTERACT_PTR;
         uintptr_t cave = g_ga + Off::CHEST_FILTER_CODE_CAVE_RVA;
-        uint8_t cur_vt[8], cur_cave[16];
-        if (!readable(slot, 8) || !readable(cave, 16)) return;
-        memcpy(cur_vt, (void*)slot, 8);
-        memcpy(cur_cave, (void*)cave, 16);
+        if (!readable(slot, 8)) return;
+        if (rd<uintptr_t>(slot) != cave) return;
         uintptr_t expected = g_ga + Off::BASEINTERACTABLE_CANINTERACT_RVA;
-        uintptr_t cur_vt_val = 0;
-        memcpy(&cur_vt_val, cur_vt, 8);
-        uint8_t code[16];
-        memset(code, 0xCC, 16);
-        code[0] = 0xE9;
-        int32_t rel = (int32_t)((g_ga + Off::CHEST_CANAFFORD_RVA) - (cave + 5));
-        memcpy(code + 1, &rel, 4);
-        if (cur_vt_val == cave) {
-            // already patched (leftover from a prior overlay instance): adopt
-            if (memcmp(cur_cave, code, 16) != 0) {
-                snprintf(err, sizeof(err), "chest cave unexpected (already patched?)");
-                return;
-            }
-            memcpy(chest_vt_orig, &expected, 8);
-            memset(chest_cave_orig, 0xCC, 16);
-            chest_patched = true;
-            err[0] = 0;
-            return;
-        }
-        if (cur_vt_val != expected) {
-            snprintf(err, sizeof(err), "chest filter: unexpected vtable slot value");
-            return;
-        }
-        bool all_cc = true;
-        for (int i = 0; i < 16; i++) if (cur_cave[i] != 0xCC) all_cc = false;
-        if (!all_cc) { snprintf(err, sizeof(err), "chest filter: cave not free padding"); return; }
-        if (!write_mem(cave, code, 16, true)) return;
-        uintptr_t cave_ptr = cave;
-        if (!write_mem(slot, &cave_ptr, 8, true)) { write_mem(cave, cur_cave, 16, true); return; }
-        memcpy(chest_vt_orig, cur_vt, 8);
-        memcpy(chest_cave_orig, cur_cave, 16);
-        chest_patched = true;
-        err[0] = 0;
+        write_mem(slot, &expected, 8, true);
+        uint8_t cc[16];
+        memset(cc, 0xCC, 16);
+        write_mem(cave, cc, 16, true);
     }
 
     // ---- auto-collect free interactables -----------------------------------
@@ -3007,8 +2969,8 @@ struct Trainer {
         apply_enemy_noclip();
         apply_pickup();
         apply_pickup_collider();
-        apply_chests(now);
         apply_free_chests(now);
+        restore_legacy_chest_patch_once();
         auto_freebies_scan(di_self, now);
         auto_dropped_chests_scan(now);
         apply_charge_shrines(now);
@@ -3096,14 +3058,13 @@ struct Trainer {
         if (dmg_steps_s < 0) dmg_steps_s = 0;
         if (dmg_steps_s > 10000) dmg_steps_s = 10000;
         snprintf(status, sizeof(status),
-                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests %s%s drops=%d | maxen %s freeuse %s spoof %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
+                 "hp %d/%d%s | speed x%.2f | interact x%.0f (range %.1f) | pickup %.0f%s | noclip %s | dmg %d%s last=+%s steps (+%.0f%%) | chests%s drops=%d | maxen %s freeuse %s spoof %s | ac x%d | freebies %s%s | shrines %s%d | stonks %s | pu %d | run=%d",
                  last_hp, last_max_hp, god_mode ? " [GOD]" : "",
                  speed, interact, di_addr && valid_interact(di_addr) ? rd<float>(di_addr + Off::DI_RANGE) : 0.0f,
                  pickup, (pickup > 0.0f && pickup_applied_collider && pickup_applied_value == pickup) ? " [live]" :
                          (pickup_patched ? " [hook]" : " [off]"),
                  noclip_status,
                  dmg_steps_s, dmg_steps_s >= 10000 ? "(auto)" : "", dstep_s, dmg_last_step * 10.0,
-                 skip_chests ? (chest_patched ? "filter ON" : "wait") : "off",
                  (free_chests || free_interactions) ? " FREE" : "",
                  dropped_chests,
                  maxen_status,
@@ -3640,8 +3601,6 @@ static void draw_menu() {
     ImGui::SeparatorText("Loot / Automation");
     ImGui::Checkbox("Spawn / Give window", &g_trainer.show_spawn_menu);
     hover_tip("Shows the separate Spawn / Give window: fuzzy search, give items/weapons/tomes, spawn powerups, Stats tab, Favorites tab (right-click rows to favorite).");
-    ImGui::Checkbox("Skip unaffordable chests", &g_trainer.skip_chests);
-    hover_tip("Chests you cannot afford fail CanInteract, so E and auto-open skip them instead of sticking on 'Can't afford'.");
     ImGui::Checkbox("Free chests", &g_trainer.free_chests);
     hover_tip("Chest price is shown as 0 and the gold deduction on opening is cancelled. Also resets MoneyUtility.chestsPurchased to 0 so free chests don't inflate chest/trader prices.");
     ImGui::Checkbox("Free interactions", &g_trainer.free_interactions);
@@ -4678,6 +4637,9 @@ static int item_stacks_for_tooltip(int eItem) {
     if (!inv) return 0;
     uintptr_t ii = rd<uintptr_t>(inv + Off::PLAYER_INV_ITEM_INV_OFF);
     if (!ii || !readable(ii + 0x10, 8)) return 0;
+    char nm[64];
+    uintptr_t k = rd<uintptr_t>(ii);
+    if (!k || !klass_name(k, nm, sizeof(nm)) || strcmp(nm, "ItemInventory") != 0) return 0;
     typedef int (__fastcall* GetAmountFn)(void*, int, void*);
     int n = ((GetAmountFn)(g_ga + Off::ITEM_INV_GETAMOUNT_RVA))((void*)ii, eItem, nullptr);
     if (n < 0) n = 0;
@@ -4690,6 +4652,9 @@ static float get_player_stat_eff(int statId) {
     if (!inv) return -1.0f;
     uintptr_t stats = rd<uintptr_t>(inv + Off::PLAYER_INV_STATS_OFF);
     if (!stats || !readable(stats + 0x10, 8)) return -1.0f;
+    char nm[64];
+    uintptr_t k = rd<uintptr_t>(stats);
+    if (!k || !klass_name(k, nm, sizeof(nm)) || strcmp(nm, "PlayerStatsNew") != 0) return -1.0f;
     return hkStatsNewGetStat((void*)stats, statId, nullptr);
 }
 
@@ -4980,7 +4945,6 @@ struct ItemTipEntry {
     uintptr_t tt_obj;
     int eItem;
     uintptr_t vanilla_str;
-    uint32_t handle;
     uint64_t stamp;
 };
 static ItemTipEntry g_item_tips[64] = {};
@@ -4999,14 +4963,13 @@ static void item_tip_map_set(uintptr_t tt_obj, int eItem, uintptr_t vanilla_str)
         }
     }
     if (!slot) slot = &g_item_tips[g_item_tip_next++ & 63];
-    if (slot->handle && g_il2cpp_gchandle_free) g_il2cpp_gchandle_free(slot->handle);
     memset(slot, 0, sizeof(*slot));
     slot->tt_obj = tt_obj;
     slot->eItem = eItem;
     slot->vanilla_str = vanilla_str;
     slot->stamp = ++g_item_tip_seq;
-    // Keep the original tooltip string alive while we substitute our better text at SetTip.
-    if (vanilla_str && g_il2cpp_gchandle_new) slot->handle = g_il2cpp_gchandle_new((void*)vanilla_str, 0);
+    // No GCHandle needed: ToolTipObject holds the string in its own field; we only compare
+    // the pointer at SetTip time and never overwrite the ToolTipObject.
 }
 
 static int item_tip_lookup_by_text(uintptr_t text) {
@@ -5015,13 +4978,6 @@ static int item_tip_lookup_by_text(uintptr_t text) {
         if (g_item_tips[i].tt_obj && g_item_tips[i].vanilla_str == text) return g_item_tips[i].eItem;
     }
     return -1;
-}
-
-static void item_tip_release_all() {
-    for (int i = 0; i < 64; i++) {
-        if (g_item_tips[i].handle && g_il2cpp_gchandle_free) g_il2cpp_gchandle_free(g_item_tips[i].handle);
-        memset(&g_item_tips[i], 0, sizeof(g_item_tips[i]));
-    }
 }
 
 static uintptr_t g_mw_button_klass = 0;
@@ -5091,7 +5047,7 @@ static void __fastcall hkInvSetItem(void* self, void* item, void* method) {
     if (oInvSetItem) oInvSetItem(self, item, method);
     if (!self || !item) return;
     uintptr_t tt = rd<uintptr_t>((uintptr_t)self + Off::INV_ITEM_PREFAB_TOOLTIP_OFF);
-    if (!tt) return;
+    if (!tt || !readable(tt + Off::TOOLTIPOBJECT_TEXT_OFF, 8)) return;
     uintptr_t vstr = rd<uintptr_t>(tt + Off::TOOLTIPOBJECT_TEXT_OFF);
     char cls[64] = {};
     uintptr_t k = rd<uintptr_t>((uintptr_t)item);
@@ -5108,7 +5064,7 @@ static void __fastcall hkInvSetItemId(void* self, int eItem, void* method) {
     if (oInvSetItemId) oInvSetItemId(self, eItem, method);
     if (!self || eItem < 0 || eItem >= kMbItemCount) return;
     uintptr_t tt = rd<uintptr_t>((uintptr_t)self + Off::INV_ITEM_PREFAB_TOOLTIP_OFF);
-    if (!tt) return;
+    if (!tt || !readable(tt + Off::TOOLTIPOBJECT_TEXT_OFF, 8)) return;
     item_tip_map_set(tt, eItem, rd<uintptr_t>(tt + Off::TOOLTIPOBJECT_TEXT_OFF));
 }
 
