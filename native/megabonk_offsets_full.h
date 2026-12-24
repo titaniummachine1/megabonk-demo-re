@@ -269,6 +269,19 @@ constexpr uintptr_t PLAYER_INV_GOLD_OFF      = 0x68;      // PlayerInventory cur
 constexpr uintptr_t MICROWAVE_GETPRICE_RVA   = 0x4CC0F0;  // InteractableMicrowave::GetPrice -> float (xmm0)
 constexpr uintptr_t MICROWAVE_RARITY_FIELD   = 0x80;      // InteractableMicrowave.<rarity> (EItemRarity 0..3)
 
+// Item description tooltips (better descriptions from megabonkinfo.org + microwave hover box)
+constexpr uintptr_t TOOLTIP_SETTIP_RVA          = 0x378730; // ToolTip::SetTip(this, string, mi)
+constexpr uintptr_t TOOLTIP_HIDETIP_RVA         = 0x36EC40; // ToolTip::HideTip(this, mi)
+constexpr uintptr_t INVENTORY_ITEM_SETITEM_RVA  = 0x539550; // InventoryItemPrefabUI::SetItem(this, ItemBase*, mi)
+constexpr uintptr_t INVENTORY_ITEM_SETITEM_ID_RVA = 0x539A50; // InventoryItemPrefabUI::SetItem(this, eItem int, mi)
+constexpr uintptr_t MICROWAVE_BUTTON_STARTHOVER_RVA = 0x372C10; // MicrowaveItemButton::StartHover(this)
+constexpr uintptr_t MICROWAVE_BUTTON_STOPHOVER_RVA  = 0x372690; // MicrowaveItemButton::StopHover(this)
+constexpr uintptr_t MICROWAVE_BUTTON_SELECT_RVA     = 0x5511D0; // MicrowaveItemButton::SelectUpgrade(this, mi)
+constexpr uintptr_t MICROWAVE_UI_CLOSESCREEN_RVA    = 0x5515D0; // MicrowaveUi::CloseScreen(this, mi)
+constexpr uintptr_t TOOLTIPOBJECT_TEXT_OFF      = 0x20; // ToolTipObject.text (Il2CppString*)
+constexpr uintptr_t INV_ITEM_PREFAB_TOOLTIP_OFF = 0x38; // InventoryItemPrefabUI.toolTipObject (ToolTipObject*)
+constexpr uintptr_t MW_BUTTON_ITEMDATA_OFF      = 0x68; // MicrowaveItemButton.itemData (ItemData*)
+
 // Safety guard ("anti-snitch"): leaderboard upload gates + Sus::CheckMods. Applied at init and
 // intentionally left in place after overlay unload (persists until game restart).
 constexpr uintptr_t UPLOAD_SCORE_RVA           = 0x3E2820; // Leaderboards::UploadScore

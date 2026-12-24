@@ -25,6 +25,7 @@
 #include "imgui_impl_win32.h"
 #include "MinHook.h"
 #include "megabonk_offsets_full.h"
+#include "megabonk_item_desc.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -313,6 +314,9 @@ static void* g_cs_image = nullptr;
 static void* (*g_il2cpp_class_from_name)(void*, const char*, const char*) = nullptr;
 static void* (*g_il2cpp_class_get_field_from_name)(void*, const char*) = nullptr;
 static void (*g_il2cpp_field_static_get_value)(void*, void*) = nullptr;
+static void* (*g_il2cpp_string_new)(const char*) = nullptr;
+static uint32_t (*g_il2cpp_gchandle_new)(void*, int) = nullptr;
+static void (*g_il2cpp_gchandle_free)(uint32_t) = nullptr;
 static float (__fastcall* g_getTimeScale)() = nullptr;
 static void (__fastcall* g_setTimeScale)(float) = nullptr;
 static INIT_ONCE g_il2cpp_once = INIT_ONCE_STATIC_INIT;
@@ -327,6 +331,9 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
     g_il2cpp_class_from_name = (void* (*)(void*, const char*, const char*))GetProcAddress(ga, "il2cpp_class_from_name");
     g_il2cpp_class_get_field_from_name = (void* (*)(void*, const char*))GetProcAddress(ga, "il2cpp_class_get_field_from_name");
     g_il2cpp_field_static_get_value = (void (*)(void*, void*))GetProcAddress(ga, "il2cpp_field_static_get_value");
+    g_il2cpp_string_new = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_string_new");
+    g_il2cpp_gchandle_new = (uint32_t (*)(void*, int))GetProcAddress(ga, "il2cpp_gchandle_new");
+    g_il2cpp_gchandle_free = (void (*)(uint32_t))GetProcAddress(ga, "il2cpp_gchandle_free");
     auto resolve_icall = (void* (*)(const char*))GetProcAddress(ga, "il2cpp_resolve_icall");
     if (resolve_icall) {
         g_getTimeScale = (float (__fastcall*)())resolve_icall("UnityEngine.Time::get_timeScale");
@@ -340,10 +347,11 @@ static BOOL CALLBACK init_il2cpp_once(PINIT_ONCE, PVOID, PVOID*) {
         }
     }
     g_il2cpp_ready = (g_cs_image != nullptr);
-    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p",
+    log_line("il2cpp init: ready=%d image=%p class_from_name=%p icall_get=%p icall_set=%p field_api=%p/%p string_new=%p gc=%p/%p",
              g_il2cpp_ready ? 1 : 0, g_cs_image, (void*)g_il2cpp_class_from_name,
              (void*)g_getTimeScale, (void*)g_setTimeScale,
-             (void*)g_il2cpp_class_get_field_from_name, (void*)g_il2cpp_field_static_get_value);
+             (void*)g_il2cpp_class_get_field_from_name, (void*)g_il2cpp_field_static_get_value,
+             (void*)g_il2cpp_string_new, (void*)g_il2cpp_gchandle_new, (void*)g_il2cpp_gchandle_free);
     return TRUE;
 }
 
@@ -887,6 +895,8 @@ struct Trainer {
     bool  block_uploads = true;   // leaderboard upload kill-switch toggle (default ON = never submit; OFF = allow normal uploads, anti-snitch stays)
     bool  spoofer = true;         // make uploaded data believable: natural Difficulty/Luck stats (sliders only affect gameplay consumers), clean Potato telemetry/flags
     int   max_enemies = 0;        // 0 = natural cap from EnemyManager::GetNumMaxEnemies; 1..1000 = direct cap override (independent of difficulty)
+    bool  better_item_desc = true;  // pause-menu item tooltips show accurate megabonkinfo.org description + scaling
+    bool  microwave_item_desc = true; // hovering microwave shop items shows the item info box (same game ToolTip)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -1092,6 +1102,7 @@ struct Trainer {
         mix(&free_chests, 1); mix(&free_interactions, 1);
         mix(&max_enemies, 4);
         mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1); mix(&show_spawn_menu, 1);
+        mix(&better_item_desc, 1); mix(&microwave_item_desc, 1);
         mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
         mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
         mix(&stat_proj, 4); mix(&stat_luck_pct, 4); mix(&stat_diff_pct, 4);
@@ -1133,6 +1144,8 @@ struct Trainer {
             else if (!strcmp(key, "block_uploads")) block_uploads = iv != 0;
             else if (!strcmp(key, "spoofer")) spoofer = true; // mandatory anti-ban protection: always ON
             else if (!strcmp(key, "show_spawn_menu")) show_spawn_menu = iv != 0;
+            else if (!strcmp(key, "better_desc")) better_item_desc = iv != 0;
+            else if (!strcmp(key, "mw_desc")) microwave_item_desc = iv != 0;
             // legacy keys (old main-menu Difficulty/Luck) migrate into the stat overrides
             else if (!strcmp(key, "enemy_difficulty")) stat_diff_pct = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) stat_luck_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
@@ -1170,11 +1183,11 @@ struct Trainer {
             else if (!strcmp(key, "stat_proj")) stat_proj = fminf(30.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f skip_chests=%d pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                  damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                 block_uploads ? 1 : 0, spoofer ? 1 : 0);
+                 block_uploads ? 1 : 0, spoofer ? 1 : 0, better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0);
         log_line("settings stats loaded: dmg=%.0f aspd=%.0f crit=%.0f critdmg=%.0f move=%.0f ls=%.0f xp=%.0f gold=%.0f proj=%.0f luck=%.0f diff=%.0f (0=natural)",
                  stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                  stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct);
@@ -1185,11 +1198,12 @@ struct Trainer {
         build_overlay_paths();
         FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"w") : nullptr;
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\nskip_chests=%d\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, skip_chests ? 1 : 0, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                 block_uploads ? 1 : 0, spoofer ? 1 : 0, show_spawn_menu ? 1 : 0,
+                better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0,
                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                 stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct,
                 stat_maxhp, stat_hpregen, stat_overheal, stat_shield, stat_armor_pct, stat_evasion_pct,
@@ -3169,6 +3183,20 @@ static LPVOID g_microwavegetprice_target = nullptr;
 static float (__fastcall* oMicrowaveGetPrice)(void*, void*) = nullptr;
 static LPVOID g_microwaveinteractstr_target = nullptr;
 static void* (__fastcall* oMicrowaveGetInteractString)(void*, void*) = nullptr;
+static LPVOID g_tooltip_settip_target = nullptr;
+static void (__fastcall* oToolTipSetTip)(void*, void*, void*) = nullptr;
+static LPVOID g_inv_setitem_target = nullptr;
+static void (__fastcall* oInvSetItem)(void*, void*, void*) = nullptr;
+static LPVOID g_inv_setitem_id_target = nullptr;
+static void (__fastcall* oInvSetItemId)(void*, int, void*) = nullptr;
+static LPVOID g_mw_starthover_target = nullptr;
+static void (__fastcall* oMwStartHover)(void*, void*) = nullptr;
+static LPVOID g_mw_stophover_target = nullptr;
+static void (__fastcall* oMwStopHover)(void*, void*) = nullptr;
+static LPVOID g_mw_select_target = nullptr;
+static void (__fastcall* oMwSelectUpgrade)(void*, void*) = nullptr;
+static LPVOID g_mw_closescreen_target = nullptr;
+static void (__fastcall* oMwCloseScreen)(void*, void*) = nullptr;
 static PVOID g_veh_handle = nullptr;
 static void* g_diupdate_orig = nullptr;
 
@@ -3604,6 +3632,10 @@ static void draw_menu() {
     hover_tip("Auto-collects free interactables in range: pots, bananarang, magnet/Moai shrines, tumbleweed, gifts, boombox, cage keys, unlock pedestals, cages (with key), monster-drop chests and burgers.");
     ImGui::Checkbox("Smart E priority", &g_trainer.smart_interact);
     hover_tip("When pressing E, picks the best actionable target in range: free things -> affordable paid items by quality -> traders/menu shrines last; skips unaffordable chests.");
+    ImGui::Checkbox("Better item descriptions", &g_trainer.better_item_desc);
+    hover_tip("Item tooltips show accurate megabonkinfo.org v1.0.69 descriptions and scaling details instead of the game's vague/short description.");
+    ImGui::Checkbox("Show item info in microwave", &g_trainer.microwave_item_desc);
+    hover_tip("Hovering an item in the microwave shop shows the same game info box as the pause menu (with Better item descriptions details when enabled).");
     ImGui::Checkbox("Auto-charge shrines", &g_trainer.shrine_charge);
     hover_tip("Every live ChargeShrine thinks you are inside its zone, so all of them charge and complete automatically (each pops its reward encounter).");
     ImGui::Checkbox("Perma Stonks", &g_trainer.perma_stonks);
@@ -4501,6 +4533,293 @@ static void* __fastcall hkMicrowaveGetInteractString(void* self, void* method) {
     return oMicrowaveGetInteractString ? oMicrowaveGetInteractString(self, method) : nullptr;
 }
 
+// ---------------------------------------------------------------------------
+// Item description tooltips: better descriptions (megabonkinfo.org data) in pause-menu item
+// tooltips + same game info box when hovering items in the microwave shop.
+// ---------------------------------------------------------------------------
+static bool cs_string_read(uintptr_t str, char* out, size_t cap) {
+    if (!out || cap < 2) return false;
+    out[0] = 0;
+    if (!str || !readable(str + 0x10, 8)) return false;
+    int len = rd<int>(str + 0x10);
+    if (len <= 0 || len > 16384) return false;
+    size_t bytes = (size_t)len * 2;
+    if (!readable(str + 0x14, bytes)) return false;
+    size_t o = 0;
+    for (int i = 0; i < len && o + 1 < cap; i++) {
+        uint16_t ch = rd<uint16_t>(str + 0x14 + (uintptr_t)i * 2);
+        out[o++] = (ch >= 32 && ch < 127) ? (char)ch : (ch == '\n' ? '\n' : ' ');
+    }
+    out[o] = 0;
+    return o > 0;
+}
+
+static void* cs_string_new_utf8(const char* s) {
+    if (!s || !*s || !g_il2cpp_string_new) return nullptr;
+    return g_il2cpp_string_new(s);
+}
+
+static uintptr_t get_tooltip_instance() {
+    static uintptr_t tip_klass = 0;
+    static void* inst_field = nullptr;
+    if (!g_il2cpp_class_from_name || !g_il2cpp_class_get_field_from_name || !g_il2cpp_field_static_get_value) return 0;
+    if (!tip_klass) tip_klass = il2cpp_class("", "ToolTip");
+    if (!tip_klass) return 0;
+    if (!inst_field) inst_field = g_il2cpp_class_get_field_from_name((void*)tip_klass, "Instance");
+    if (!inst_field) return 0;
+    uintptr_t inst = 0;
+    g_il2cpp_field_static_get_value(inst_field, &inst);
+    return inst;
+}
+
+static int item_by_class_name(const char* cls) {
+    if (!cls || !cls[0]) return -1;
+    for (int i = 0; i < kMbItemCount; i++) {
+        if (kMbItems[i].cls[0] && strcmp(kMbItems[i].cls, cls) == 0) return i;
+    }
+    return -1;
+}
+
+static int item_by_tooltip_text(const char* text) {
+    if (!text || !text[0]) return -1;
+    int best = -1;
+    size_t best_len = 0;
+    for (int i = 0; i < kMbItemCount; i++) {
+        const char* nm = kMbItems[i].name;
+        if (!nm || !nm[0] || !kMbItems[i].desc[0]) continue;
+        size_t nl = strlen(nm);
+        if (nl < 3 || nl > 64) continue;
+        const char* p = strstr(text, nm);
+        if (!p) continue;
+        // only accept name at a line/word boundary (avoid "Key" inside other words)
+        if (p != text && p[-1] != '\n' && p[-1] != ' ') continue;
+        char after = p[nl];
+        if (after && ((after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z'))) continue;
+        if (nl > best_len) { best_len = nl; best = i; }
+    }
+    return best;
+}
+
+static void append_wrapped_text(std::string& out, const char* text, size_t width) {
+    if (!text) return;
+    const char* p = text;
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        size_t seglen = nl ? (size_t)(nl - p) : strlen(p);
+        if (seglen == 0) {
+            out += '\n';
+        } else {
+            size_t pos = 0;
+            while (pos < seglen) {
+                size_t remain = seglen - pos;
+                size_t cut = remain <= width ? remain : width;
+                if (remain > width) {
+                    size_t sp = cut;
+                    while (sp > 0 && p[pos + sp] != ' ') sp--;
+                    if (sp > 0) cut = sp;
+                }
+                out.append(p + pos, cut);
+                pos += cut;
+                while (pos < seglen && p[pos] == ' ') pos++;
+                if (pos < seglen) out += '\n';
+            }
+        }
+        if (!nl) break;
+        out += '\n';
+        p = nl + 1;
+    }
+}
+
+static const char* item_rarity_color(const char* rarity) {
+    if (!rarity) return "#FFFFFF";
+    if (strstr(rarity, "Legendary")) return "#FFB020";
+    if (strstr(rarity, "Epic")) return "#C77DFF";
+    if (strstr(rarity, "Rare")) return "#58B2FF";
+    if (strstr(rarity, "Common")) return "#D8DEE9";
+    return "#FFFFFF";
+}
+
+static std::string build_item_tooltip(int eItem, bool better) {
+    if (eItem < 0 || eItem >= kMbItemCount) return std::string();
+    const MbItemInfo& it = kMbItems[eItem];
+    if (!it.name || !it.name[0] || !it.desc || !it.desc[0]) return std::string();
+    std::string out;
+    out += "<b>";
+    out += it.name;
+    out += "</b>";
+    if (it.rarity && it.rarity[0]) {
+        out += "\n<color=";
+        out += item_rarity_color(it.rarity);
+        out += ">";
+        out += it.rarity;
+        out += "</color>";
+    }
+    out += "\n\n";
+    append_wrapped_text(out, it.desc, 54);
+    if (better && it.scaling && it.scaling[0]) {
+        out += "\n\n<color=#9FE3FF>Scaling:</color>\n";
+        append_wrapped_text(out, it.scaling, 54);
+    }
+    while (!out.empty() && out.back() == '\n') out.pop_back();
+    return out;
+}
+
+struct ItemTipEntry {
+    uintptr_t tt_obj;
+    int eItem;
+    uintptr_t vanilla_str;
+    uint32_t handle;
+    uint64_t stamp;
+};
+static ItemTipEntry g_item_tips[64] = {};
+static int g_item_tip_next = 0;
+static uint64_t g_item_tip_seq = 0;
+
+static void item_tip_map_set(uintptr_t tt_obj, int eItem, uintptr_t vanilla_str) {
+    if (!tt_obj || eItem < 0 || eItem >= kMbItemCount) return;
+    ItemTipEntry* slot = nullptr;
+    for (int i = 0; i < 64; i++) {
+        if (g_item_tips[i].tt_obj == tt_obj) { slot = &g_item_tips[i]; break; }
+    }
+    if (!slot) {
+        for (int i = 0; i < 64; i++) {
+            if (!g_item_tips[i].tt_obj) { slot = &g_item_tips[i]; break; }
+        }
+    }
+    if (!slot) slot = &g_item_tips[g_item_tip_next++ & 63];
+    if (slot->handle && g_il2cpp_gchandle_free) g_il2cpp_gchandle_free(slot->handle);
+    memset(slot, 0, sizeof(*slot));
+    slot->tt_obj = tt_obj;
+    slot->eItem = eItem;
+    slot->vanilla_str = vanilla_str;
+    slot->stamp = ++g_item_tip_seq;
+    // Keep the original tooltip string alive while we substitute our better text at SetTip.
+    if (vanilla_str && g_il2cpp_gchandle_new) slot->handle = g_il2cpp_gchandle_new((void*)vanilla_str, 0);
+}
+
+static int item_tip_lookup_by_text(uintptr_t text) {
+    if (!text) return -1;
+    for (int i = 0; i < 64; i++) {
+        if (g_item_tips[i].tt_obj && g_item_tips[i].vanilla_str == text) return g_item_tips[i].eItem;
+    }
+    return -1;
+}
+
+static void item_tip_release_all() {
+    for (int i = 0; i < 64; i++) {
+        if (g_item_tips[i].handle && g_il2cpp_gchandle_free) g_il2cpp_gchandle_free(g_item_tips[i].handle);
+        memset(&g_item_tips[i], 0, sizeof(g_item_tips[i]));
+    }
+}
+
+static uintptr_t g_mw_button_klass = 0;
+static uintptr_t g_mw_hovered_btn = 0;
+static int g_item_tip_log_budget = 20;
+
+static void microwave_hide_tooltip() {
+    if (!g_mw_hovered_btn) return;
+    uintptr_t tip = get_tooltip_instance();
+    if (tip) {
+        typedef void (__fastcall* HideTipFn)(void*, void*);
+        ((HideTipFn)(g_ga + Off::TOOLTIP_HIDETIP_RVA))((void*)tip, nullptr);
+    }
+    g_mw_hovered_btn = 0;
+}
+
+static void microwave_show_tooltip(void* btn) {
+    if (!btn || !g_trainer.microwave_item_desc || !g_ga) return;
+    uintptr_t itemData = rd<uintptr_t>((uintptr_t)btn + Off::MW_BUTTON_ITEMDATA_OFF);
+    if (!itemData || !readable(itemData + Off::ITEMDATA_ID_OFF, 4)) return;
+    int eItem = rd<int>(itemData + Off::ITEMDATA_ID_OFF);
+    std::string text = build_item_tooltip(eItem, g_trainer.better_item_desc);
+    if (text.empty()) return;
+    uintptr_t tip = get_tooltip_instance();
+    if (!tip) {
+        static bool logged = false;
+        if (!logged) { logged = true; log_line("item tooltip: ToolTip.Instance missing (microwave info box unavailable)"); }
+        return;
+    }
+    void* s = cs_string_new_utf8(text.c_str());
+    if (!s) return;
+    if (oToolTipSetTip) oToolTipSetTip((void*)tip, s, nullptr);
+    if (g_item_tip_log_budget > 0) {
+        g_item_tip_log_budget--;
+        log_line("microwave tooltip: %s (eItem=%d btn=0x%llx better=%d)",
+                 kMbItems[eItem].name, eItem, (unsigned long long)(uintptr_t)btn, g_trainer.better_item_desc ? 1 : 0);
+    }
+}
+
+static void __fastcall hkToolTipSetTip(void* self, void* text, void* method) {
+    void* pass = text;
+    if (text && g_trainer.better_item_desc && g_il2cpp_string_new) {
+        int eItem = item_tip_lookup_by_text((uintptr_t)text);
+        if (eItem >= 0) {
+            std::string better = build_item_tooltip(eItem, true);
+            if (!better.empty()) {
+                void* ns = cs_string_new_utf8(better.c_str());
+                if (ns) {
+                    pass = ns;
+                    if (g_item_tip_log_budget > 0) {
+                        g_item_tip_log_budget--;
+                        log_line("item tooltip: better description for %s (eItem=%d)", kMbItems[eItem].name, eItem);
+                    }
+                }
+            }
+        }
+    }
+    if (oToolTipSetTip) oToolTipSetTip(self, pass, method);
+}
+
+static void __fastcall hkInvSetItem(void* self, void* item, void* method) {
+    if (oInvSetItem) oInvSetItem(self, item, method);
+    if (!self || !item) return;
+    uintptr_t tt = rd<uintptr_t>((uintptr_t)self + Off::INV_ITEM_PREFAB_TOOLTIP_OFF);
+    if (!tt) return;
+    uintptr_t vstr = rd<uintptr_t>(tt + Off::TOOLTIPOBJECT_TEXT_OFF);
+    char cls[64] = {};
+    uintptr_t k = rd<uintptr_t>((uintptr_t)item);
+    int eItem = -1;
+    if (k && klass_name(k, cls, sizeof(cls))) eItem = item_by_class_name(cls);
+    if (eItem < 0) {
+        char buf[1024];
+        if (cs_string_read(vstr, buf, sizeof(buf))) eItem = item_by_tooltip_text(buf);
+    }
+    if (eItem >= 0) item_tip_map_set(tt, eItem, vstr);
+}
+
+static void __fastcall hkInvSetItemId(void* self, int eItem, void* method) {
+    if (oInvSetItemId) oInvSetItemId(self, eItem, method);
+    if (!self || eItem < 0 || eItem >= kMbItemCount) return;
+    uintptr_t tt = rd<uintptr_t>((uintptr_t)self + Off::INV_ITEM_PREFAB_TOOLTIP_OFF);
+    if (!tt) return;
+    item_tip_map_set(tt, eItem, rd<uintptr_t>(tt + Off::TOOLTIPOBJECT_TEXT_OFF));
+}
+
+static void __fastcall hkMwStartHover(void* self, void* method) {
+    if (oMwStartHover) oMwStartHover(self, method);
+    if (!self || !g_ga) return;
+    if (!g_mw_button_klass) g_mw_button_klass = il2cpp_class("", "MicrowaveItemButton");
+    if (g_mw_button_klass && rd<uintptr_t>((uintptr_t)self) == g_mw_button_klass) {
+        g_mw_hovered_btn = (uintptr_t)self;
+        if (g_trainer.microwave_item_desc) microwave_show_tooltip(self);
+    }
+}
+
+static void __fastcall hkMwStopHover(void* self, void* method) {
+    if (oMwStopHover) oMwStopHover(self, method);
+    if (self && g_mw_hovered_btn == (uintptr_t)self) microwave_hide_tooltip();
+}
+
+static void __fastcall hkMwSelectUpgrade(void* self, void* method) {
+    if (g_mw_hovered_btn) microwave_hide_tooltip();
+    if (oMwSelectUpgrade) oMwSelectUpgrade(self, method);
+}
+
+static void __fastcall hkMwCloseScreen(void* self, void* method) {
+    if (g_mw_hovered_btn) microwave_hide_tooltip();
+    if (oMwCloseScreen) oMwCloseScreen(self, method);
+}
+
 // PlayerHealth::PlayerDied(this, mi): called from PlayerHealth::Damage when hp <= 0 and from
 // CheckDead. God mode clamps HP to 1 and suppresses the death instead of patching Damage out:
 // hit/evasion/armor/on-damage events already ran normally before this point.
@@ -4589,6 +4908,13 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_portal_final_interact_target) MH_DisableHook(g_portal_final_interact_target);
     if (g_boss_final_interact_target) MH_DisableHook(g_boss_final_interact_target);
     if (g_boss_spawner_interact_target) MH_DisableHook(g_boss_spawner_interact_target);
+    if (g_tooltip_settip_target) MH_DisableHook(g_tooltip_settip_target);
+    if (g_inv_setitem_target) MH_DisableHook(g_inv_setitem_target);
+    if (g_inv_setitem_id_target) MH_DisableHook(g_inv_setitem_id_target);
+    if (g_mw_starthover_target) MH_DisableHook(g_mw_starthover_target);
+    if (g_mw_stophover_target) MH_DisableHook(g_mw_stophover_target);
+    if (g_mw_select_target) MH_DisableHook(g_mw_select_target);
+    if (g_mw_closescreen_target) MH_DisableHook(g_mw_closescreen_target);
     if (g_veh_handle) { RemoveVectoredExceptionHandler(g_veh_handle); g_veh_handle = nullptr; }
     if (g_scan_stop_evt) SetEvent(g_scan_stop_evt);
     if (g_scan_thread) {
@@ -4701,14 +5027,30 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s25 = MH_CreateHook(g_boss_final_interact_target, (LPVOID)&hkBossFinalInteract, (LPVOID*)&oBossFinalInteract);
     g_boss_spawner_interact_target = (LPVOID)(g_ga + Off::BOSS_SPAWNER_INTERACT_RVA);
     MH_STATUS s26 = MH_CreateHook(g_boss_spawner_interact_target, (LPVOID)&hkBossSpawnerInteract, (LPVOID*)&oBossSpawnerInteract);
+    g_tooltip_settip_target = (LPVOID)(g_ga + Off::TOOLTIP_SETTIP_RVA);
+    MH_STATUS s27 = MH_CreateHook(g_tooltip_settip_target, (LPVOID)&hkToolTipSetTip, (LPVOID*)&oToolTipSetTip);
+    g_inv_setitem_target = (LPVOID)(g_ga + Off::INVENTORY_ITEM_SETITEM_RVA);
+    MH_STATUS s28 = MH_CreateHook(g_inv_setitem_target, (LPVOID)&hkInvSetItem, (LPVOID*)&oInvSetItem);
+    g_inv_setitem_id_target = (LPVOID)(g_ga + Off::INVENTORY_ITEM_SETITEM_ID_RVA);
+    MH_STATUS s29 = MH_CreateHook(g_inv_setitem_id_target, (LPVOID)&hkInvSetItemId, (LPVOID*)&oInvSetItemId);
+    g_mw_starthover_target = (LPVOID)(g_ga + Off::MICROWAVE_BUTTON_STARTHOVER_RVA);
+    MH_STATUS s30 = MH_CreateHook(g_mw_starthover_target, (LPVOID)&hkMwStartHover, (LPVOID*)&oMwStartHover);
+    g_mw_stophover_target = (LPVOID)(g_ga + Off::MICROWAVE_BUTTON_STOPHOVER_RVA);
+    MH_STATUS s31 = MH_CreateHook(g_mw_stophover_target, (LPVOID)&hkMwStopHover, (LPVOID*)&oMwStopHover);
+    g_mw_select_target = (LPVOID)(g_ga + Off::MICROWAVE_BUTTON_SELECT_RVA);
+    MH_STATUS s32 = MH_CreateHook(g_mw_select_target, (LPVOID)&hkMwSelectUpgrade, (LPVOID*)&oMwSelectUpgrade);
+    g_mw_closescreen_target = (LPVOID)(g_ga + Off::MICROWAVE_UI_CLOSESCREEN_RVA);
+    MH_STATUS s33 = MH_CreateHook(g_mw_closescreen_target, (LPVOID)&hkMwCloseScreen, (LPVOID*)&oMwCloseScreen);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d",
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
-             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0);
+             (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0,
+             (int)s27, (int)s28, (int)s29, (int)s30, (int)s31, (int)s32, (int)s33);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
         s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s23 != MH_OK || s24 != MH_OK ||
-        s25 != MH_OK || s26 != MH_OK || s4 != MH_OK) {
+        s25 != MH_OK || s26 != MH_OK || s27 != MH_OK || s28 != MH_OK || s29 != MH_OK || s30 != MH_OK || s31 != MH_OK ||
+        s32 != MH_OK || s33 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
