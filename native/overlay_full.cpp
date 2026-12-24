@@ -4661,26 +4661,316 @@ static const char* item_rarity_color(const char* rarity) {
     return "#FFFFFF";
 }
 
+// Computed item-effect preview for human tooltips: current -> next stack, positives in green,
+// negatives/drawbacks in red, estimated DPS change when the effect maps to an offensive stat.
+static uintptr_t get_player_inventory_ptr() {
+    if (!g_ga) return 0;
+    uintptr_t mpk = rd<uintptr_t>(g_ga + Off::MYPLAYER_SLOT_RVA);
+    char nm[64];
+    if (!mpk || !klass_name(mpk, nm, sizeof(nm)) || strcmp(nm, "MyPlayer") != 0) return 0;
+    uintptr_t st = rd<uintptr_t>(mpk + Off::KLASS_STATIC_FIELDS);
+    uintptr_t mp = st ? rd<uintptr_t>(st + 0x8) : 0;
+    return mp ? rd<uintptr_t>(mp + Off::MYPLAYER_INVENTORY_OFF) : 0;
+}
+
+static int item_stacks_for_tooltip(int eItem) {
+    uintptr_t inv = get_player_inventory_ptr();
+    if (!inv) return 0;
+    uintptr_t ii = rd<uintptr_t>(inv + Off::PLAYER_INV_ITEM_INV_OFF);
+    if (!ii || !readable(ii + 0x10, 8)) return 0;
+    typedef int (__fastcall* GetAmountFn)(void*, int, void*);
+    int n = ((GetAmountFn)(g_ga + Off::ITEM_INV_GETAMOUNT_RVA))((void*)ii, eItem, nullptr);
+    if (n < 0) n = 0;
+    if (n > 999) n = 999;
+    return n;
+}
+
+static float get_player_stat_eff(int statId) {
+    uintptr_t inv = get_player_inventory_ptr();
+    if (!inv) return -1.0f;
+    uintptr_t stats = rd<uintptr_t>(inv + Off::PLAYER_INV_STATS_OFF);
+    if (!stats || !readable(stats + 0x10, 8)) return -1.0f;
+    return hkStatsNewGetStat((void*)stats, statId, nullptr);
+}
+
+enum { TEFF_ADD = 0, TEFF_MUL = 1, TEFF_HYP = 2 };
+struct ToolEffDef {
+    int eItem;
+    int statId;       // EStat id for stat-based notes/DPS; -1 = effect known only from item text
+    const char* label;
+    int mode;         // ADD / MUL / HYP
+    float per;        // ADD delta per stack; MUL factor per stack
+    float maxv;       // HYP asymptote
+    float k;          // HYP k in maxv*n/(n+k)
+    bool pct;         // display as percent
+    bool harmful;     // negative / drawback -> red
+};
+
+static const ToolEffDef kToolEffs[] = {
+    {0,  -1, "Free Chest Chance", TEFF_HYP, 0, 1.0f, 10.0f, true, false},
+    {1,  12, "Damage", TEFF_ADD, 0.20f, 0, 0, true, false},
+    {1,  0,  "Max HP", TEFF_ADD, 0.05f, 0, 0, true, true},
+    {2,  -1, "Armor", TEFF_HYP, 0, 1.0f, 7.5f, true, false},
+    {4,  -1, "Evasion", TEFF_HYP, 0, 1.0f, 6.6666667f, true, false},
+    {5,  25, "Move Speed", TEFF_ADD, 0.05f, 0, 0, true, false},
+    {6,  12, "Damage", TEFF_ADD, 0.10f, 0, 0, true, false},
+    {7,  15, "Attack Speed", TEFF_ADD, 0.08f, 0, 0, true, false},
+    {9,  18, "Crit Chance", TEFF_ADD, 0.10f, 0, 0, true, false},
+    {12, 18, "Crit Chance", TEFF_ADD, 0.15f, 0, 0, true, false},
+    {12, -1, "Megacrit Chance", TEFF_ADD, 0.14f, 0, 0, true, false},
+    {13, -1, "Poison Chance", TEFF_ADD, 0.40f, 0, 0, true, false},
+    {16, 47, "Overheal", TEFF_ADD, 0.75f, 0, 0, true, false},
+    {16, 17, "Lifesteal", TEFF_ADD, 0.20f, 0, 0, true, false},
+    {23, 31, "Gold Gain", TEFF_ADD, 0.15f, 0, 0, true, false},
+    {25, -1, "Cheat-death Uses", TEFF_ADD, 1.0f, 0, 0, false, false},
+    {26, -1, "Extra Proc Rolls", TEFF_ADD, 1.0f, 0, 0, false, false},
+    {27, 46, "Extra Jumps", TEFF_ADD, 1.0f, 0, 0, false, false},
+    {27, 26, "Jump Height", TEFF_ADD, 0.15f, 0, 0, false, false},
+    {28, -1, "Ghosts Summoned", TEFF_ADD, 6.0f, 0, 0, false, false},
+    {29, -1, "Missile Proc Chance", TEFF_HYP, 0, 0.6f, 2.0f, true, false},
+    {30, 25, "Move Speed", TEFF_ADD, 0.15f, 0, 0, true, false},
+    {32, -1, "Extra XP Shard Chance", TEFF_ADD, 0.12f, 0, 0, true, false},
+    {34, 16, "Projectile Count", TEFF_ADD, 1.0f, 0, 0, false, false},
+    {35, 30, "Luck", TEFF_ADD, 0.10f, 0, 0, true, false},
+    {36, 1,  "HP Regen (standing still)", TEFF_ADD, 1100.0f, 0, 0, false, false},
+    {38, 38, "Difficulty", TEFF_ADD, 0.07f, 0, 0, true, true},
+    {40, -1, "Damage (airborne)", TEFF_ADD, 0.50f, 0, 0, true, false},
+    {41, -1, "Extra Weapon Upgrade Stat", TEFF_ADD, 1.0f, 0, 0, false, false},
+    {42, 0,  "Max HP", TEFF_ADD, 25.0f, 0, 0, false, false},
+    {43, -1, "Max Cursed Enemies", TEFF_ADD, 2.0f, 0, 0, false, false},
+    {44, -1, "Orbs per Burst", TEFF_ADD, 2.0f, 0, 0, false, false},
+    {45, -1, "Shock Targets", TEFF_ADD, 4.0f, 0, 0, false, false},
+    {48, -1, "Reflected Damage", TEFF_ADD, 0.25f, 0, 0, true, false},
+    {49, -1, "Damage per Execute", TEFF_ADD, 0.01f, 0, 0, true, false},
+    {54, 0,  "Max HP", TEFF_ADD, 100.0f, 0, 0, false, false},
+    {54, 1,  "HP Regen", TEFF_ADD, 50.0f, 0, 0, false, false},
+    {54, 47, "Overheal", TEFF_ADD, 0.25f, 0, 0, true, false},
+    {55, -1, "Damage (nearby)", TEFF_ADD, 0.25f, 0, 0, true, false},
+    {55, -1, "Nearby Radius", TEFF_ADD, 2.0f, 0, 0, false, false},
+    {56, -1, "Max Damage Bonus", TEFF_ADD, 1.00f, 0, 0, true, false},
+    {56, -1, "Time to Max", TEFF_ADD, 25.0f, 0, 0, false, false},
+    {57, -1, "Self-damage Proc", TEFF_ADD, 0.25f, 0, 0, true, true},
+    {58, -1, "Borgar Spawn Chance", TEFF_ADD, 0.02f, 0, 0, true, false},
+    {59, 1,  "HP Regen", TEFF_ADD, 45.0f, 0, 0, false, false},
+    {61, -1, "Bloodmark Chance", TEFF_ADD, 0.35f, 0, 0, true, false},
+    {62, -1, "Bloodmark Chance on Hit", TEFF_ADD, 0.50f, 0, 0, true, false},
+    {63, -1, "Damage after Chest", TEFF_ADD, 0.025f, 0, 0, true, false},
+    {64, -1, "Luck after Chest", TEFF_ADD, 0.02f, 0, 0, true, false},
+    {64, -1, "Chest Price", TEFF_ADD, 0.10f, 0, 0, true, true},
+    {65, -1, "Damage vs Elites/Bosses", TEFF_ADD, 0.15f, 0, 0, true, false},
+    {66, 0,  "Max HP", TEFF_ADD, 50.0f, 0, 0, false, false},
+    {66, -1, "HP Regen", TEFF_MUL, 0.5f, 0, 0, true, true},
+    {67, -1, "Damage vs >90% HP", TEFF_ADD, 0.20f, 0, 0, true, false},
+    {70, -1, "Freeze Chance", TEFF_HYP, 0, 1.0f, 10.0f, true, false},
+    {71, 32, "XP Gain", TEFF_ADD, 0.08f, 0, 0, true, false},
+    {75, 38, "Difficulty", TEFF_ADD, 0.10f, 0, 0, true, true},
+    {75, 0,  "Max HP", TEFF_MUL, 0.8f, 0, 0, true, true},
+    {77, -1, "Shrine Reward Bonus", TEFF_ADD, 0.075f, 0, 0, true, false},
+    {78, -1, "Extra Future Charge Shrines", TEFF_ADD, 2.0f, 0, 0, false, false},
+    {82, 39, "Elite Spawn Increase", TEFF_ADD, 0.15f, 0, 0, true, false},
+    {83, -1, "Poison Stacks on Hit", TEFF_ADD, 4.0f, 0, 0, false, false},
+    {83, -1, "Poison Burst Chance", TEFF_ADD, 0.05f, 0, 0, true, false},
+    {86, -1, "Extra Future Pots", TEFF_ADD, 8.0f, 0, 0, false, false},
+    {86, -1, "Pot Reward", TEFF_ADD, 0.18f, 0, 0, true, false},
+};
+
+static std::string tool_fmt_num(float v, bool pct) {
+    char b[48];
+    if (pct) {
+        float p = v * 100.0f;
+        if (fabsf(p - roundf(p)) < 0.05f) snprintf(b, sizeof(b), "%.0f%%", p);
+        else snprintf(b, sizeof(b), "%.1f%%", p);
+    } else {
+        if (fabsf(v - roundf(v)) < 0.05f) snprintf(b, sizeof(b), "%.0f", v);
+        else snprintf(b, sizeof(b), "%.2f", v);
+    }
+    return std::string(b);
+}
+
+static float tool_hyp_val(const ToolEffDef& d, int n) {
+    if (n <= 0) return 0.0f;
+    float nn = (float)n;
+    return d.maxv * nn / (nn + d.k);
+}
+
+static bool tool_stat_is_defensive(int id) {
+    return id == 0 || id == 1 || id == 2 || id == 3 || id == 4 || id == 5 || id == 17 || id == 47 || id == 48;
+}
+static bool tool_stat_is_movement(int id) {
+    return id == 25 || id == 26 || id == 27 || id == 28 || id == 46;
+}
+
+static float tool_estimate_dps_pct(int statId, float deltaEff) {
+    if (statId != 12 && statId != 15 && statId != 16 && statId != 18) return 0.0f;
+    float s0 = get_player_stat_eff(statId);
+    if (s0 < 0.0f) return 0.0f;
+    if (statId == 12 || statId == 15) {
+        if (s0 < 0.05f) s0 = 1.0f;
+        return (deltaEff / s0) * 100.0f;
+    }
+    if (statId == 18) {
+        float cc = s0;
+        float cd = get_player_stat_eff(19);
+        if (cd < 1.05f) cd = 2.0f;
+        float before = 1.0f + cc * (cd - 1.0f);
+        float after = 1.0f + (cc + deltaEff) * (cd - 1.0f);
+        if (before <= 0.01f) return 0.0f;
+        return (after / before - 1.0f) * 100.0f;
+    }
+    // projectile count
+    if (s0 < 1.0f) s0 = 1.0f;
+    return (deltaEff / s0) * 100.0f;
+}
+
+static std::string build_item_calc_top(int eItem, int stacks) {
+    std::string out;
+    char buf[512];
+    bool any = false;
+    float dpsPct = 0.0f;
+    bool dpsValid = false;
+
+    // Custom multi-stat item formulas that are not simple one-row effects.
+    if (eItem == 21) { // Beefy Ring
+        float hp = get_player_stat_eff(0);
+        if (hp < 1.0f) hp = 100.0f;
+        float curHp = 10.0f * (float)stacks;
+        float nxtHp = 10.0f * (float)(stacks + 1);
+        float curBonus = 0.20f * hp * (float)stacks;
+        float nxtBonus = 0.20f * (hp + 10.0f) * (float)(stacks + 1);
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Max HP: +%s now -> +%s next</color>\n",
+                 tool_fmt_num(curHp, false).c_str(), tool_fmt_num(nxtHp, false).c_str());
+        out += buf;
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Damage Bonus: +%.1f%% now -> +%.1f%% next (+%.1f%%; +0.2%% per Max HP per copy)</color>\n",
+                 curBonus, nxtBonus, nxtBonus - curBonus);
+        out += buf;
+        if (g_trainer.god_mode)
+            out += "<color=#9AA6B2>Note: Max HP still feeds this damage bonus in God Mode.</color>\n";
+        any = true;
+    } else if (eItem == 33) { // Sucky Magnet
+        int n0 = stacks > 0 ? stacks : 1;
+        int n1 = (stacks + 1) > 0 ? stacks + 1 : 1;
+        float curInt = 15.0f / (float)n0;
+        float nxtInt = 15.0f / (float)n1;
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Pull Interval: %.1fs now -> %.1fs next</color>\n", curInt, nxtInt);
+        out += buf;
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Pull Range: +%.0f now -> +%.0f next</color>\n", 50.0f * stacks, 50.0f * (stacks + 1));
+        out += buf;
+        any = true;
+    } else if (eItem == 37) { // Turbo Skates (Rollerblades)
+        float cur = 0.4f * (float)stacks * (float)stacks;
+        float nxt = 0.4f * (float)(stacks + 1) * (float)(stacks + 1);
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Max Attack Speed Bonus: +%s now -> +%s next (+%s)</color>\n",
+                 tool_fmt_num(cur, true).c_str(), tool_fmt_num(nxt, true).c_str(), tool_fmt_num(nxt - cur, true).c_str());
+        out += buf;
+        if (g_trainer.speed > 1.05f)
+            out += "<color=#9AA6B2>Note: still powers attack speed when moving even with speed cheat.</color>\n";
+        any = true;
+    } else if (eItem == 77) { // Wrench charge time
+        float cur = 5.0f * (1.0f - 0.04f * (float)stacks);
+        float nxt = 5.0f * (1.0f - 0.04f * (float)(stacks + 1));
+        if (cur < 0.2f) cur = 0.2f;
+        if (nxt < 0.2f) nxt = 0.2f;
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Shrine Charge Time: %.2fs now -> %.2fs next (min 0.2s)</color>\n", cur, nxt);
+        out += buf;
+    } else if (eItem == 85) { // Bob's Light
+        float curCd = 45.0f - 3.0f * (float)stacks;
+        float nxtCd = 45.0f - 3.0f * (float)(stacks + 1);
+        if (curCd < 5.0f) curCd = 5.0f;
+        if (nxtCd < 5.0f) nxtCd = 5.0f;
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Explosion Cooldown: %.0fs now -> %.0fs next (min 5s)</color>\n", curCd, nxtCd);
+        out += buf;
+        snprintf(buf, sizeof(buf), "<color=#7DFF9B>+ Radius Bonus: +%.0f now -> +%.0f next (+10, cap +250)</color>\n",
+                 10.0f * stacks, 10.0f * (stacks + 1));
+        out += buf;
+        any = true;
+    }
+
+    for (const ToolEffDef& d : kToolEffs) {
+        if (d.eItem != eItem) continue;
+        float cur = 0.0f, nxt = 0.0f, delta = 0.0f;
+        if (d.mode == TEFF_HYP) {
+            cur = tool_hyp_val(d, stacks);
+            nxt = tool_hyp_val(d, stacks + 1);
+            delta = nxt - cur;
+        } else if (d.mode == TEFF_MUL) {
+            cur = powf(d.per, (float)stacks);
+            nxt = powf(d.per, (float)(stacks + 1));
+            delta = d.per - 1.0f;
+        } else {
+            cur = d.per * (float)stacks;
+            nxt = d.per * (float)(stacks + 1);
+            delta = d.per;
+        }
+        const char* col = d.harmful ? "#FF6B6B" : "#7DFF9B";
+        if (d.mode == TEFF_MUL) {
+            snprintf(buf, sizeof(buf), "<color=%s>%s %s: x%.2f now -> x%.2f next (%.0f%%)</color>\n",
+                     col, d.harmful ? "-" : "+", d.label, cur, nxt, delta * 100.0f);
+        } else if (stacks <= 0) {
+            snprintf(buf, sizeof(buf), "<color=%s>%s %s: next pick +%s</color>\n",
+                     col, d.harmful ? "-" : "+", d.label, tool_fmt_num(d.harmful ? -fabsf(nxt) : nxt, d.pct).c_str());
+        } else {
+            snprintf(buf, sizeof(buf), "<color=%s>%s %s: %s%s now -> %s%s next (%s%s)</color>\n",
+                     col, d.harmful ? "-" : "+", d.label,
+                     d.harmful ? "-" : "+", tool_fmt_num(fabsf(cur), d.pct).c_str(),
+                     d.harmful ? "-" : "+", tool_fmt_num(fabsf(nxt), d.pct).c_str(),
+                     (d.pct && d.mode == TEFF_HYP) ? "+" : (d.harmful ? "-" : "+"),
+                     tool_fmt_num(fabsf(delta), d.pct).c_str());
+        }
+        out += buf;
+        any = true;
+        if (d.statId >= 0) {
+            if (!d.harmful) {
+                float dp = tool_estimate_dps_pct(d.statId, delta);
+                if (fabsf(dp) >= 0.05f) { dpsPct += dp; dpsValid = true; }
+                if (g_trainer.god_mode && tool_stat_is_defensive(d.statId))
+                    out += "<color=#9AA6B2>  low value: God Mode ON</color>\n";
+                if ((g_trainer.speed > 1.05f || g_trainer.stat_movespd_pct > 0.5f) && tool_stat_is_movement(d.statId))
+                    out += "<color=#9AA6B2>  low value: speed cheat ON</color>\n";
+            } else if (g_trainer.god_mode && tool_stat_is_defensive(d.statId)) {
+                out += "<color=#9AA6B2>  drawback irrelevant: God Mode ON</color>\n";
+            }
+        }
+    }
+
+    if (!any) return std::string();
+    if (dpsValid) {
+        snprintf(buf, sizeof(buf), "<color=#FFE066>DPS next pick: %+.1f%% (estimated from current stats)</color>\n", dpsPct);
+        out += buf;
+    }
+    return out;
+}
+
 static std::string build_item_tooltip(int eItem, bool better) {
     if (eItem < 0 || eItem >= kMbItemCount) return std::string();
     const MbItemInfo& it = kMbItems[eItem];
     if (!it.name || !it.name[0] || !it.desc || !it.desc[0]) return std::string();
+    int stacks = item_stacks_for_tooltip(eItem);
+    std::string top = build_item_calc_top(eItem, stacks);
     std::string out;
     out += "<b>";
     out += it.name;
     out += "</b>";
     if (it.rarity && it.rarity[0]) {
-        out += "\n<color=";
+        out += "  <color=";
         out += item_rarity_color(it.rarity);
         out += ">";
         out += it.rarity;
         out += "</color>";
     }
-    out += "\n\n";
+    if (top.empty()) {
+        out += "\n\n";
+    } else {
+        char sb[64];
+        snprintf(sb, sizeof(sb), "\n<color=#A8B6C8>Stacks: %d -> %d</color>\n", stacks, stacks + 1);
+        out += sb;
+        out += top;
+        out += "\n<color=#9FE3FF>Wiki</color>\n";
+    }
     append_wrapped_text(out, it.desc, 54);
-    if (better && it.scaling && it.scaling[0]) {
-        out += "\n\n<color=#9FE3FF>Scaling:</color>\n";
+    if (better && it.scaling && it.scaling[0] && top.empty()) {
+        out += "\n<color=#8FA3B8>Scaling: ";
         append_wrapped_text(out, it.scaling, 54);
+        out += "</color>";
     }
     while (!out.empty() && out.back() == '\n') out.pop_back();
     return out;
