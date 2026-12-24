@@ -4753,6 +4753,11 @@ static void __fastcall hkToolTipSetTip(void* self, void* text, void* method) {
     void* pass = text;
     if (text && g_trainer.better_item_desc && g_il2cpp_string_new) {
         int eItem = item_tip_lookup_by_text((uintptr_t)text);
+        if (eItem < 0) {
+            // Overlay attached mid-run: pause-menu slots populated before the hooks existed.
+            char tbuf[1536];
+            if (cs_string_read((uintptr_t)text, tbuf, sizeof(tbuf))) eItem = item_by_tooltip_text(tbuf);
+        }
         if (eItem >= 0) {
             std::string better = build_item_tooltip(eItem, true);
             if (!better.empty()) {
