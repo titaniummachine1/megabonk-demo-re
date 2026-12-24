@@ -284,6 +284,7 @@ constexpr uintptr_t MW_BUTTON_ITEMDATA_OFF      = 0x68; // MicrowaveItemButton.i
 
 // Smart auto-upgrade: capture level-up cards and pick the highest-value offer.
 constexpr uintptr_t UPGRADE_BUTTON_SETUPGRADE_RVA = 0x55F890; // UpgradeButton.SetUpgrade(this, upgrade, mi)
+constexpr uintptr_t UPGRADE_BUTTON_SETITEM_RVA    = 0x55F590; // UpgradeButton.SetItem(this, ItemData*, mi)
 constexpr uintptr_t UPGRADE_BUTTON_SELECT_RVA     = 0x55F0A0; // UpgradeButton.SelectUpgrade(this, mi)
 constexpr uintptr_t UPGRADE_PICKER_SHUFFLE_RVA    = 0x561870; // UpgradePicker.ShuffleUpgrades(this, encounterType, mi)
 constexpr uintptr_t UPGRADE_PICKER_UPDATE_RVA     = 0x561E60; // UpgradePicker.Update(this, mi)
@@ -292,7 +293,9 @@ constexpr uintptr_t ENCOUNTER_WINDOWS_ONLEVELUP_RVA = 0x3E02B0; // EncounterWind
 constexpr uintptr_t ENCOUNTER_WINDOWS_ADDENCOUNTER_RVA = 0x3DF700; // EncounterWindows.AddEncounter(this, type, mi)
 constexpr uintptr_t UPGRADE_BUTTON_PICKER_FIELD   = 0xB8; // UpgradeButton.upgradePicker
 constexpr uintptr_t UPGRADE_BUTTON_ISITEM_FIELD   = 0xC8; // UpgradeButton.isItem
+constexpr uintptr_t UPGRADE_BUTTON_ITEMDATA_FIELD = 0xD0; // UpgradeButton.itemData (ItemData*)
 constexpr uintptr_t UPGRADE_BUTTON_RARITY_FIELD   = 0xD8; // UpgradeButton.rarity (int)
+constexpr uintptr_t ITEMDATA_RARITY_OFF           = 0x60; // ItemData.rarity (EItemRarity int)
 constexpr uintptr_t UPGRADE_PICKER_ENCOUNTER_FIELD = 0x40; // UpgradePicker.encounterType (0 = level-up)
 
 // Safety guard ("anti-snitch"): leaderboard upload gates + Sus::CheckMods. Applied at init and
