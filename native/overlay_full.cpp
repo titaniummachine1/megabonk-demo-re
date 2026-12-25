@@ -877,6 +877,16 @@ static void il2cpp_str_to_ascii(void* s, char* out, size_t maxn) {
 // ---------------------------------------------------------------------------
 static void (__fastcall* oTryInteract)(void*, void*) = nullptr; // original DetectInteractables::TryInteract
 
+// Last player-interact Physics.OverlapSphere result captured from the game's own
+// DetectInteractables.FixedUpdate (hook) and reused by auto-collect / Smart E / auto-chest scans.
+static std::vector<uintptr_t> g_game_scan_cols;
+static uint64_t g_game_scan_ms = 0;
+static float    g_game_scan_radius = 0.0f;
+static uint32_t g_game_scan_mask = 0;
+static volatile LONG g_our_overlap_guard = 0;
+static void* (__fastcall* oOverlapSphere)(void*, float, int, int) = nullptr;
+static LPVOID g_overlap_target = nullptr;
+
 struct Trainer {
     bool  god_mode = true;
     float speed = 2.0f;
@@ -900,6 +910,7 @@ struct Trainer {
     bool  microwave_item_desc = true; // hovering microwave shop items shows the item info box (same game ToolTip)
     bool  smart_auto_upgrade = true; // override game auto-select (threshold setting) with smart instant policy
     bool  auto_shrine_upgrade = true; // auto-pick best Moai/obelisk item and 3-option shrine/encounter offer
+    bool  auto_microwave = true; // auto-pick best offered item in microwave shop (uses curated item values)
 
     // classes
     uintptr_t pm_klass = 0, pmv_klass = 0, ph_klass = 0, potato_klass = 0, di_klass = 0, chest_klass = 0, dp_klass = 0;
@@ -911,6 +922,7 @@ struct Trainer {
     uintptr_t fb_gift = 0, fb_cagekey = 0, fb_boombox = 0, fb_unlock = 0, fb_cage = 0;
     bool freebie_class_logged[10] = {};
     uintptr_t freebie_recent[64] = {};
+    uint64_t freebie_recent_ts[64] = {};
     int freebie_recent_i = 0;
     uint64_t last_freebie_scan = 0;
     uint64_t last_freebie_class_scan = 0;
@@ -1105,7 +1117,7 @@ struct Trainer {
         mix(&free_chests, 1); mix(&free_interactions, 1);
         mix(&max_enemies, 4);
         mix(&auto_chests, 1); mix(&block_uploads, 1); mix(&spoofer, 1); mix(&show_spawn_menu, 1);
-        mix(&better_item_desc, 1); mix(&microwave_item_desc, 1); mix(&smart_auto_upgrade, 1); mix(&auto_shrine_upgrade, 1);
+        mix(&better_item_desc, 1); mix(&microwave_item_desc, 1); mix(&smart_auto_upgrade, 1); mix(&auto_shrine_upgrade, 1); mix(&auto_microwave, 1);
         mix(&stat_dmg_pct, 4); mix(&stat_aspd_pct, 4); mix(&stat_crit_pct, 4); mix(&stat_critdmg_pct, 4);
         mix(&stat_movespd_pct, 4); mix(&stat_lifesteal_pct, 4); mix(&stat_xp_pct, 4); mix(&stat_gold_pct, 4);
         mix(&stat_proj, 4); mix(&stat_luck_pct, 4); mix(&stat_diff_pct, 4);
@@ -1150,6 +1162,7 @@ struct Trainer {
             else if (!strcmp(key, "mw_desc")) microwave_item_desc = iv != 0;
             else if (!strcmp(key, "smart_auto_upgrade")) smart_auto_upgrade = iv != 0;
             else if (!strcmp(key, "auto_shrine_upgrade")) auto_shrine_upgrade = iv != 0;
+            else if (!strcmp(key, "auto_microwave")) auto_microwave = iv != 0;
             // legacy keys (old main-menu Difficulty/Luck) migrate into the stat overrides
             else if (!strcmp(key, "enemy_difficulty")) stat_diff_pct = fminf(600.0f, fmaxf(0.0f, roundf(fv)));
             else if (!strcmp(key, "luck")) stat_luck_pct = fminf(1000.0f, fmaxf(0.0f, roundf(fv)));
@@ -1187,11 +1200,11 @@ struct Trainer {
             else if (!strcmp(key, "stat_proj")) stat_proj = fminf(30.0f, fmaxf(0.0f, roundf(fv)));
         }
         fclose(f);
-        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d smartup=%d shrineup=%d",
+        log_line("settings loaded: god=%d speed=%.2f interact=%.0f pickup=%.0f pause=%d freebies=%d noclip=%d shrines=%d smartE=%d dmg=%.0f stonks=%d bhop=%d freechests=%d maxen=%d freeuse=%d autochest=%d blocklb=%d spoofer=%d betterdesc=%d mwdesc=%d smartup=%d shrineup=%d automw=%d",
                  god_mode ? 1 : 0, speed, interact, pickup, pause_on_menu ? 1 : 0,
                  auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                  damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
-                 block_uploads ? 1 : 0, spoofer ? 1 : 0, better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0, auto_shrine_upgrade ? 1 : 0);
+                 block_uploads ? 1 : 0, spoofer ? 1 : 0, better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0, auto_shrine_upgrade ? 1 : 0, auto_microwave ? 1 : 0);
         log_line("settings stats loaded: dmg=%.0f aspd=%.0f crit=%.0f critdmg=%.0f move=%.0f ls=%.0f xp=%.0f gold=%.0f proj=%.0f luck=%.0f diff=%.0f (0=natural)",
                  stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                  stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct);
@@ -1202,12 +1215,12 @@ struct Trainer {
         build_overlay_paths();
         FILE* f = g_settings_path_w[0] ? _wfopen(g_settings_path_w, L"w") : nullptr;
         if (!f) return;
-        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nsmart_auto_upgrade=%d\nauto_shrine_upgrade=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
+        fprintf(f, "god_mode=%d\nspeed=%.3f\ninteract=%.3f\npickup=%.3f\npause_on_menu=%d\nauto_freebies=%d\nenemy_noclip=%d\nshrine_charge=%d\nsmart_interact=%d\ndamage_mult=%.3f\nperma_stonks=%d\nbunnyhop=%d\nfree_chests=%d\nmax_enemies=%d\nfree_interactions=%d\nauto_chests=%d\nblock_uploads=%d\nspoofer=%d\nshow_spawn_menu=%d\nbetter_desc=%d\nmw_desc=%d\nsmart_auto_upgrade=%d\nauto_shrine_upgrade=%d\nauto_microwave=%d\nstat_dmg_pct=%.1f\nstat_aspd_pct=%.1f\nstat_crit_pct=%.1f\nstat_critdmg_pct=%.1f\nstat_movespd_pct=%.1f\nstat_lifesteal_pct=%.1f\nstat_xp_pct=%.1f\nstat_gold_pct=%.1f\nstat_proj=%.1f\nstat_luck_pct=%.1f\nstat_diff_pct=%.1f\nstat_maxhp=%.1f\nstat_hpregen=%.1f\nstat_overheal=%.1f\nstat_shield=%.1f\nstat_armor_pct=%.1f\nstat_evasion_pct=%.1f\nstat_thorns=%.1f\nstat_bounces=%.1f\nstat_size_pct=%.1f\nstat_projspeed_pct=%.1f\nstat_duration_pct=%.1f\nstat_elitedmg_pct=%.1f\nstat_knockback_pct=%.1f\nstat_extra_jumps=%.1f\nstat_jumpheight=%.1f\nstat_pickuprange=%.1f\nstat_silver_pct=%.1f\nstat_elitespawn_pct=%.1f\nstat_powerupmult_pct=%.1f\nstat_powerupchance_pct=%.1f\n",
                 god_mode ? 1 : 0, speed, interact, pickup, pause_on_menu ? 1 : 0,
                 auto_freebies ? 1 : 0, enemy_noclip ? 1 : 0, shrine_charge ? 1 : 0, smart_interact ? 1 : 0,
                 damage_mult, perma_stonks ? 1 : 0, bunnyhop ? 1 : 0, free_chests ? 1 : 0, max_enemies, free_interactions ? 1 : 0, auto_chests ? 1 : 0,
                 block_uploads ? 1 : 0, spoofer ? 1 : 0, show_spawn_menu ? 1 : 0,
-                better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0, auto_shrine_upgrade ? 1 : 0,
+                better_item_desc ? 1 : 0, microwave_item_desc ? 1 : 0, smart_auto_upgrade ? 1 : 0, auto_shrine_upgrade ? 1 : 0, auto_microwave ? 1 : 0,
                 stat_dmg_pct, stat_aspd_pct, stat_crit_pct, stat_critdmg_pct, stat_movespd_pct,
                 stat_lifesteal_pct, stat_xp_pct, stat_gold_pct, stat_proj, stat_luck_pct, stat_diff_pct,
                 stat_maxhp, stat_hpregen, stat_overheal, stat_shield, stat_armor_pct, stat_evasion_pct,
@@ -1627,6 +1640,31 @@ struct Trainer {
         write_mem(cave, cc, 16, true);
     }
 
+    bool overlap_sphere_shared(void* pos3, float radius, uint32_t mask, std::vector<uintptr_t>& cols) {
+        uint64_t now = GetTickCount64();
+        if (!g_game_scan_cols.empty() && now - g_game_scan_ms <= 1200u &&
+            fabsf(g_game_scan_radius - radius) < 1.0f &&
+            (g_game_scan_mask == mask || g_game_scan_mask == 0)) {
+            cols = g_game_scan_cols;
+            return true;
+        }
+        typedef void* (__fastcall* OverlapFn)(void*, float, int, int);
+        InterlockedExchange(&g_our_overlap_guard, 1);
+        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(pos3, radius, (int)mask, 0);
+        InterlockedExchange(&g_our_overlap_guard, 0);
+        if (!arr || !readable(arr + 0x18, 4)) return false;
+        int len = rd<int>(arr + 0x18);
+        if (len <= 0 || len > 50000) return false;
+        int n = len > 8192 ? 8192 : len;
+        size_t bytes = (size_t)n * 8;
+        if (!readable(arr + 0x20, bytes)) return false;
+        cols.resize((size_t)n);
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), bytes, &got) ||
+            got < bytes) return false;
+        return true;
+    }
+
     // ---- auto-collect free interactables -----------------------------------
     uintptr_t try_freebie_class(const char* ns, const char* name, uintptr_t interact_rva,
                                 bool& logged, const char* label) {
@@ -1680,11 +1718,18 @@ struct Trainer {
     }
 
     bool freebie_recent_has(uintptr_t p) const {
-        for (int i = 0; i < 64; i++) if (freebie_recent[i] == p) return true;
+        // Short-lived dedup only: pooled Unity objects reuse addresses after despawn, so a
+        // permanent pointer list would permanently ignore respawned pots/tumbleweeds.
+        uint64_t now = GetTickCount64();
+        for (int i = 0; i < 64; i++) {
+            if (freebie_recent[i] == p && now - freebie_recent_ts[i] < 1500u) return true;
+        }
         return false;
     }
     void freebie_recent_add(uintptr_t p) {
-        freebie_recent[freebie_recent_i & 63] = p;
+        int i = freebie_recent_i & 63;
+        freebie_recent[i] = p;
+        freebie_recent_ts[i] = GetTickCount64();
         freebie_recent_i++;
     }
 
@@ -1771,34 +1816,19 @@ struct Trainer {
         float pos[3] = { 0.0f, 0.0f, 0.0f };
         ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(pos, tr, nullptr);
 
-        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(pos, radius, (int)mask, 0);
+        std::vector<uintptr_t> cols;
+        bool scan_ok = overlap_sphere_shared(pos, radius, mask, cols);
         t_ovl = qpc_ms();
-        if (!arr || !readable(arr + 0x18, 4)) {
-            if (diag) log_line("freebie scan: OverlapSphere arr=%p pos=(%.1f,%.1f,%.1f) r=%.1f mask=0x%x",
-                               (void*)arr, pos[0], pos[1], pos[2], radius, mask);
+        if (!scan_ok || cols.empty()) {
+            if (diag) log_line("freebie scan: OverlapSphere failed pos=(%.1f,%.1f,%.1f) r=%.1f mask=0x%x",
+                               pos[0], pos[1], pos[2], radius, mask);
             return;
         }
-        int len = rd<int>(arr + 0x18);
-        if (len <= 0 || len > 50000) {
-            if (diag) log_line("freebie scan: bad len=%d arr=%p pos=(%.1f,%.1f,%.1f) r=%.1f",
-                               len, (void*)arr, pos[0], pos[1], pos[2], radius);
-            return;
-        }
-
-        // Bulk-copy the collider pointer array once (one RPM) instead of per-element rd().
-        size_t arr_bytes = (size_t)len * 8;
-        if (!readable(arr + 0x20, arr_bytes)) return;
-        std::vector<uintptr_t> cols((size_t)len);
-        SIZE_T cols_got = 0;
-        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), arr_bytes, &cols_got) ||
-            cols_got < arr_bytes) return;
+        int len = (int)cols.size();
         // Share this collider snapshot with Smart E (pressing E no longer repeats OverlapSphere).
-        {
-            int share_n = len > 8192 ? 8192 : len;
-            smart_scan_cols.assign(cols.begin(), cols.begin() + share_n);
-            smart_scan_ms = now;
-            smart_scan_radius = radius;
-        }
+        smart_scan_cols = cols;
+        smart_scan_ms = now;
+        smart_scan_radius = radius;
 
         int done = 0, pots_done = 0, base_n = 0, free_n = 0, cache_hits = 0, cache_miss = 0;
         for (int i = 0; i < len && done < 16; i++) {
@@ -2284,18 +2314,8 @@ struct Trainer {
         if (!smart_scan_cols.empty() && scan_now - smart_scan_ms <= 1200 &&
             fabsf(smart_scan_radius - radius) < 1.0f) {
             cols = smart_scan_cols;
-        } else {
-            uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
-            if (!arr || !readable(arr + 0x18, 4)) return;
-            int len = rd<int>(arr + 0x18);
-            if (len <= 0 || len > 50000) return;
-            int ncols = len > 8192 ? 8192 : len;
-            size_t cols_bytes = (size_t)ncols * 8;
-            if (!readable(arr + 0x20, cols_bytes)) return;
-            cols.resize((size_t)ncols);
-            SIZE_T cols_got = 0;
-            if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), cols_bytes, &cols_got) ||
-                cols_got < cols_bytes) return;
+        } else if (!overlap_sphere_shared(ppos, radius, mask, cols)) {
+            return;
         }
         int ncols = (int)cols.size();
         if (ncols <= 0) return;
@@ -2584,16 +2604,10 @@ struct Trainer {
         if (!tr) return;
         float ppos[3] = { 0.0f, 0.0f, 0.0f };
         ((GetPosFn)(g_ga + Off::TRANSFORM_GET_POSITION_RVA))(ppos, tr, nullptr);
-        uintptr_t arr = (uintptr_t)((OverlapFn)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA))(ppos, radius, (int)mask, 0);
-        if (!arr || !readable(arr + 0x18, 4)) return;
-        int len = rd<int>(arr + 0x18);
-        if (len <= 0 || len > 50000) return;
-        size_t arr_bytes = (size_t)len * 8;
-        if (!readable(arr + 0x20, arr_bytes)) return;
-        std::vector<uintptr_t> cols((size_t)len);
-        SIZE_T got = 0;
-        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), cols.data(), arr_bytes, &got) ||
-            got < arr_bytes) return;
+        std::vector<uintptr_t> cols;
+        if (!overlap_sphere_shared(ppos, radius, mask, cols)) return;
+        int len = (int)cols.size();
+        if (len <= 0) return;
 
         uintptr_t best = 0;
         int best_tier = 99, best_q = -1;
@@ -2894,6 +2908,7 @@ struct Trainer {
             if (gen != 0) {
                 ph_addr = 0; dp_addr = 0;
                 memset(freebie_recent, 0, sizeof(freebie_recent));
+                memset(freebie_recent_ts, 0, sizeof(freebie_recent_ts));
                 freebie_recent_i = 0;
                 freebies_collected = 0;
                 last_freebie_scan = 0;
@@ -3172,6 +3187,10 @@ static LPVOID g_mw_closescreen_target = nullptr;
 static void (__fastcall* oMwCloseScreen)(void*, void*) = nullptr;
 static LPVOID g_mw_onclose_target = nullptr;
 static void (__fastcall* oMwOnClose)(void*, void*) = nullptr;
+static LPVOID g_mw_ui_open_target = nullptr;
+static void (__fastcall* oMwUiOpen)(void*, void*) = nullptr;
+static LPVOID g_mw_ui_update_target = nullptr;
+static void (__fastcall* oMwUiUpdate)(void*, void*) = nullptr;
 static LPVOID g_upg_set_target = nullptr;
 static void (__fastcall* oUpgSetUpgrade)(void*, void*, void*) = nullptr;
 static LPVOID g_upg_setitem_target = nullptr;
@@ -3629,6 +3648,8 @@ static void draw_menu() {
     hover_tip("Hooks the game's own auto level-up upgrade (the one that starts after your configured auto-select level/threshold) and replaces its pure-rarity pick with our stat-aware marginal-value pick, granted instantly without opening any menu. Toggle OFF = vanilla game auto-select.");
     ImGui::Checkbox("Auto-pick shrine upgrades", &g_trainer.auto_shrine_upgrade);
     hover_tip("Auto-picks the best option in Moai/obelisk 3-item choices and 3-option shrine/encounter offer windows using the same stat-aware value weights. Does not touch manual level-up card picks below the game's auto-select threshold.");
+    ImGui::Checkbox("Auto-pick microwave items", &g_trainer.auto_microwave);
+    hover_tip("Auto-picks the best offered item in the microwave shop after ~350ms using curated item values (Joe's Dagger/Lamp/Cursed Doll high; Golden Sneakers/pure gold low; god-mode/speed-cheat context applied).");
     ImGui::Checkbox("Auto-charge shrines", &g_trainer.shrine_charge);
     hover_tip("Every live ChargeShrine thinks you are inside its zone, so all of them charge and complete automatically (each pops its reward encounter).");
     ImGui::Checkbox("Perma Stonks", &g_trainer.perma_stonks);
@@ -5269,9 +5290,73 @@ static void __fastcall hkMwCloseScreen(void* self, void* method) {
     if (oMwCloseScreen) oMwCloseScreen(self, method);
 }
 
+static float item_choice_score(int eItem);
+
 static void __fastcall hkMwOnClose(void* self, void* method) {
     microwave_hide_tooltip();
     if (oMwOnClose) oMwOnClose(self, method);
+}
+
+// Auto-pick the best microwave shop offer (same curated item values as Moai choices).
+static uintptr_t g_mw_auto_ui = 0, g_mw_auto_btn = 0;
+static uint64_t g_mw_auto_ready_ms = 0;
+static int g_mw_auto_item = -1;
+static int g_mw_auto_log_budget = 20;
+
+static void __fastcall hkMwUiOpen(void* self, void* method) {
+    if (oMwUiOpen) oMwUiOpen(self, method);
+    g_mw_auto_ui = 0; g_mw_auto_btn = 0; g_mw_auto_item = -1;
+    if (!g_trainer.auto_microwave || !g_ga || !self) return;
+    uintptr_t list = rd<uintptr_t>((uintptr_t)self + Off::MICROWAVE_UI_ITEMPREFABS_OFF);
+    if (!list || !readable(list + 0x10, 16)) return;
+    uintptr_t arr = rd<uintptr_t>(list + 0x10);
+    int cnt = rd<int>(list + 0x18);
+    if (!arr || cnt <= 0 || cnt > 8) return;
+    typedef void* (__fastcall* GetGOFn)(void*, void*);
+    typedef uint8_t (__fastcall* GetActiveFn)(void*, void*);
+    uintptr_t bestBtn = 0; int bestItem = -1; float bestScore = -1e30f;
+    for (int i = 0; i < cnt; i++) {
+        uintptr_t btn = rd<uintptr_t>(arr + 0x20 + (uintptr_t)i * 8);
+        if (!btn || !readable(btn + Off::MW_BUTTON_ITEMDATA_OFF, 8)) continue;
+        uintptr_t go = (uintptr_t)((GetGOFn)(g_ga + Off::COMPONENT_GET_GAMEOBJECT_RVA))((void*)btn, nullptr);
+        if (go) {
+            uint8_t act = ((GetActiveFn)(g_ga + Off::GAMEOBJECT_GET_ACTIVE_SELF_RVA))((void*)go, nullptr);
+            if (!act) continue;
+        }
+        uintptr_t itemData = rd<uintptr_t>(btn + Off::MW_BUTTON_ITEMDATA_OFF);
+        if (!itemData || !readable(itemData + Off::ITEMDATA_ID_OFF, 4)) continue;
+        int eItem = rd<int>(itemData + Off::ITEMDATA_ID_OFF);
+        if (eItem < 0 || eItem >= kMbItemCount) continue;
+        float score = item_choice_score(eItem);
+        if (score > bestScore) { bestScore = score; bestBtn = btn; bestItem = eItem; }
+    }
+    if (!bestBtn) return;
+    g_mw_auto_ui = (uintptr_t)self;
+    g_mw_auto_btn = bestBtn;
+    g_mw_auto_item = bestItem;
+    g_mw_auto_ready_ms = GetTickCount64() + 350;
+    if (g_mw_auto_log_budget > 0) {
+        g_mw_auto_log_budget--;
+        log_line("auto microwave: best %s (eItem=%d score=%.1f) of %d", kMbItems[bestItem].name, bestItem, bestScore, cnt);
+    }
+}
+
+static void __fastcall hkMwUiUpdate(void* self, void* method) {
+    if (oMwUiUpdate) oMwUiUpdate(self, method);
+    if (!g_trainer.auto_microwave || !g_ga || !g_mw_auto_ui) return;
+    if ((uintptr_t)self != g_mw_auto_ui || GetTickCount64() < g_mw_auto_ready_ms) return;
+    uintptr_t btn = g_mw_auto_btn;
+    int eItem = g_mw_auto_item;
+    g_mw_auto_ui = 0; g_mw_auto_btn = 0; g_mw_auto_item = -1;
+    if (!btn || !readable(btn + Off::MW_BUTTON_ITEMDATA_OFF, 8)) return;
+    microwave_hide_tooltip();
+    if (g_mw_auto_log_budget > 0) {
+        g_mw_auto_log_budget--;
+        log_line("auto microwave: pick %s (eItem=%d)",
+                 (eItem >= 0 && eItem < kMbItemCount) ? kMbItems[eItem].name : "?", eItem);
+    }
+    typedef void (__fastcall* MwSelectFn)(void*, void*);
+    ((MwSelectFn)(g_ga + Off::MICROWAVE_BUTTON_SELECT_RVA))((void*)btn, nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -5910,6 +5995,44 @@ static void __fastcall hkEncounterOnLevelUp(void* self, int level, void* method)
     g_in_onlevelup = prev_in;
 }
 
+// Capture the game's own player-interact Physics.OverlapSphere result (DetectInteractables.FixedUpdate)
+// so auto-collect / Smart E / auto-chest reuse it instead of running expensive duplicate scans.
+static void* __fastcall hkOverlapSphere(void* pos, float radius, int mask, int query) {
+    void* res = oOverlapSphere ? oOverlapSphere(pos, radius, mask, query) : nullptr;
+    if (res && !InterlockedCompareExchange(&g_our_overlap_guard, 0, 0)) {
+        uintptr_t di = g_trainer.di_addr;
+        bool match = false;
+        if (di && readable(di + Off::DI_RANGE, 8)) {
+            float r0 = rd<float>(di + Off::DI_RANGE);
+            if (r0 < 3.0f) r0 = 3.0f;
+            if (r0 > 10000.0f) r0 = 10000.0f;
+            uint32_t m0 = rd<uint32_t>(di + Off::DI_LAYER_MASK);
+            match = fabsf(radius - r0) < 2.0f &&
+                    (((uint32_t)mask == m0) ||
+                     (m0 == 0 && (((uint32_t)mask & Off::EXPECTED_DI_MASK_BITS) == Off::EXPECTED_DI_MASK_BITS)));
+        }
+        if (match && readable((uintptr_t)res + 0x18, 4)) {
+            int len = rd<int>((uintptr_t)res + 0x18);
+            if (len > 0 && len <= 50000) {
+                int n = len > 8192 ? 8192 : len;
+                size_t bytes = (size_t)n * 8;
+                uintptr_t arr = (uintptr_t)res;
+                if (readable(arr + 0x20, bytes)) {
+                    g_game_scan_cols.resize((size_t)n);
+                    SIZE_T got = 0;
+                    if (ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(arr + 0x20), g_game_scan_cols.data(), bytes, &got) &&
+                        got == bytes) {
+                        g_game_scan_ms = GetTickCount64();
+                        g_game_scan_radius = radius;
+                        g_game_scan_mask = (uint32_t)mask;
+                    }
+                }
+            }
+        }
+    }
+    return res;
+}
+
 // PlayerHealth::PlayerDied(this, mi): called from PlayerHealth::Damage when hp <= 0 and from
 // CheckDead. God mode clamps HP to 1 and suppresses the death instead of patching Damage out:
 // hit/evasion/armor/on-damage events already ran normally before this point.
@@ -6007,6 +6130,9 @@ static DWORD WINAPI unload_watcher(LPVOID) {
     if (g_mw_select_target) MH_DisableHook(g_mw_select_target);
     if (g_mw_closescreen_target) MH_DisableHook(g_mw_closescreen_target);
     if (g_mw_onclose_target) MH_DisableHook(g_mw_onclose_target);
+    if (g_mw_ui_open_target) MH_DisableHook(g_mw_ui_open_target);
+    if (g_mw_ui_update_target) MH_DisableHook(g_mw_ui_update_target);
+    if (g_overlap_target) MH_DisableHook(g_overlap_target);
     if (g_upg_set_target) MH_DisableHook(g_upg_set_target);
     if (g_upg_setitem_target) MH_DisableHook(g_upg_setitem_target);
     if (g_upg_shuffle_target) MH_DisableHook(g_upg_shuffle_target);
@@ -6161,17 +6287,23 @@ static DWORD WINAPI init_thread(LPVOID) {
     MH_STATUS s41 = MH_CreateHook(g_encui_update_target, (LPVOID)&hkEncounterUiUpdate, (LPVOID*)&oEncUiUpdate);
     g_mw_onclose_target = (LPVOID)(g_ga + Off::MICROWAVE_UI_ONCLOSE_RVA);
     MH_STATUS s43 = MH_CreateHook(g_mw_onclose_target, (LPVOID)&hkMwOnClose, (LPVOID*)&oMwOnClose);
+    g_mw_ui_open_target = (LPVOID)(g_ga + Off::MICROWAVE_UI_OPEN_RVA);
+    MH_STATUS s44 = MH_CreateHook(g_mw_ui_open_target, (LPVOID)&hkMwUiOpen, (LPVOID*)&oMwUiOpen);
+    g_mw_ui_update_target = (LPVOID)(g_ga + Off::MICROWAVE_UI_UPDATE_RVA);
+    MH_STATUS s45 = MH_CreateHook(g_mw_ui_update_target, (LPVOID)&hkMwUiUpdate, (LPVOID*)&oMwUiUpdate);
+    g_overlap_target = (LPVOID)(g_ga + Off::PHYSICS_OVERLAP_SPHERE_RVA);
+    MH_STATUS s46 = MH_CreateHook(g_overlap_target, (LPVOID)&hkOverlapSphere, (LPVOID*)&oOverlapSphere);
     MH_STATUS s4 = MH_EnableHook(MH_ALL_HOOKS);
-    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d upgset=%d upgitem=%d upgshuf=%d upgupd=%d upgauto=%d onlvl=%d encui=%d encuiupd=%d tthide=%d mwclose=%d",
+    log_line("init: hooks present=%d resize=%d diupdate=%d tryinteract=%d enemydamage=%d moveTick=%d borgar=%d ocAwake=%d csAwake=%d getstat=%d maxen=%d chestprice=%d chestgp=%d canafford=%d interactstr=%d gold=%d mic=%d micp=%d mics=%d canshow=%d playerdied=%d enable=%d guard=%d tooltip=%d invitem=%d invitemid=%d mwhover=%d mwhoverstop=%d mwselect=%d mwclose=%d upgset=%d upgitem=%d upgshuf=%d upgupd=%d upgauto=%d onlvl=%d encui=%d encuiupd=%d tthide=%d mwclose=%d mwopen=%d mwupd=%d overlaps=%d",
              (int)s1, (int)s2, (int)s3, (int)s5, (int)s6, (int)s7, (int)s8, (int)s9, (int)s10,
              (int)s11, (int)s12, (int)s13, (int)s14, (int)s15, (int)s16, (int)s17, (int)s18, (int)s19, (int)s20, (int)s21, (int)s22, (int)s4, g_guard_ok ? 1 : 0,
              (int)s27, (int)s28, (int)s29, (int)s30, (int)s31, (int)s32, (int)s33,
-             (int)s34, (int)s39, (int)s35, (int)s36, (int)s37, (int)s38, (int)s40, (int)s41, (int)s42, (int)s43);
+             (int)s34, (int)s39, (int)s35, (int)s36, (int)s37, (int)s38, (int)s40, (int)s41, (int)s42, (int)s43, (int)s44, (int)s45, (int)s46);
     if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK || s5 != MH_OK || s6 != MH_OK || s7 != MH_OK || s8 != MH_OK || s9 != MH_OK || s10 != MH_OK ||
         s11 != MH_OK || s12 != MH_OK || s13 != MH_OK || s14 != MH_OK || s15 != MH_OK || s16 != MH_OK || s17 != MH_OK ||
         s18 != MH_OK || s19 != MH_OK || s20 != MH_OK || s21 != MH_OK || s22 != MH_OK || s23 != MH_OK || s24 != MH_OK ||
         s25 != MH_OK || s26 != MH_OK || s27 != MH_OK || s28 != MH_OK || s29 != MH_OK || s30 != MH_OK || s31 != MH_OK ||
-        s32 != MH_OK || s33 != MH_OK || s34 != MH_OK || s39 != MH_OK || s35 != MH_OK || s36 != MH_OK || s37 != MH_OK || s38 != MH_OK || s40 != MH_OK || s41 != MH_OK || s42 != MH_OK || s43 != MH_OK || s4 != MH_OK) {
+        s32 != MH_OK || s33 != MH_OK || s34 != MH_OK || s39 != MH_OK || s35 != MH_OK || s36 != MH_OK || s37 != MH_OK || s38 != MH_OK || s40 != MH_OK || s41 != MH_OK || s42 != MH_OK || s43 != MH_OK || s44 != MH_OK || s45 != MH_OK || s46 != MH_OK || s4 != MH_OK) {
         log_line("init: hook install failed; cleaning up");
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
