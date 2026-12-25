@@ -5399,11 +5399,12 @@ static float upg_label_weight(const char* l) {
     if (upg_has(l, "knockback")) return 0.03f;
     if (upg_has(l, "pickup")) return (g_trainer.pickup > 0.5f || g_trainer.stat_pickuprange > 0.5f) ? 0.03f : 0.30f;
     if (upg_has(l, "difficulty") || upg_has(l, "enemy")) return -0.25f;
+    if (upg_has(l, "thorns")) return g_trainer.god_mode ? 0.25f : 0.70f;
     if (upg_has(l, "damage taken") || upg_has(l, "max health") || upg_has(l, "max hp") ||
         upg_has(l, "hp regen") || upg_has(l, "health regen") || upg_has(l, "lifesteal") ||
         upg_has(l, "life steal") || upg_has(l, "shield") || upg_has(l, "armor") ||
         upg_has(l, "evasion") || upg_has(l, "invulnerab") || upg_has(l, "overheal") ||
-        upg_has(l, "thorns") || upg_has(l, "heal"))
+        upg_has(l, "heal"))
         return g_trainer.god_mode ? 0.01f : 0.80f;
     if (upg_has(l, "move speed") || upg_has(l, "movement") || upg_has(l, "sprint") || upg_has(l, "slide"))
         return (g_trainer.speed > 1.05f || g_trainer.stat_movespd_pct > 0.5f) ? 0.02f : 0.70f;
@@ -5412,6 +5413,10 @@ static float upg_label_weight(const char* l) {
     if (upg_has(l, "attack speed") || upg_has(l, "attack rate") || upg_has(l, "cooldown")) return 1.30f;
     if (upg_has(l, "crit")) return 1.15f;
     if (upg_has(l, "damage")) {
+        if (upg_has(l, "elite") || upg_has(l, "boss")) return 0.45f;
+        if (upg_has(l, "airborne")) return 0.50f;
+        if (upg_has(l, "nearby")) return 0.85f;
+        if (upg_has(l, "above 90") || upg_has(l, "full hp") || upg_has(l, "high hp")) return 0.70f;
         float w = 1.30f;
         if (g_trainer.stat_dmg_pct > 50.0f) w *= 0.85f;
         return w;
@@ -5420,9 +5425,12 @@ static float upg_label_weight(const char* l) {
     if (upg_has(l, "duration")) return 0.45f;
     if (upg_has(l, "bounce") || upg_has(l, "pierce") || upg_has(l, "chain")) return 0.90f;
     if (upg_has(l, "projectile")) return 0.50f;
+    if (upg_has(l, "elite spawn") || upg_has(l, "elite chance")) return 0.45f;
+    if (upg_has(l, "powerup")) return 0.45f;
     if (upg_has(l, "xp") || upg_has(l, "experience")) return 0.70f;
     if (upg_has(l, "luck")) return 0.50f;
-    if (upg_has(l, "gold") || upg_has(l, "silver")) return 0.40f;
+    if (upg_has(l, "silver")) return 0.30f;
+    if (upg_has(l, "gold")) return 0.40f;
     if (upg_has(l, "poison") || upg_has(l, "burn") || upg_has(l, "fire") || upg_has(l, "ice") ||
         upg_has(l, "lightning") || upg_has(l, "freeze") || upg_has(l, "stun") || upg_has(l, "bloodmark"))
         return 0.80f;
@@ -5463,7 +5471,27 @@ static float upg_score_card(const char* name, const char* desc, int rarity) {
         bool newOk = upg_parse_num_at(base, end, q2, newv, newPct);
         if (!oldOk || !newOk) { p = arrow + 2; continue; }
         float delta = newv - oldv;
-        float gain = (newPct || oldPct) ? (delta / 100.0f) : (delta / fmaxf(fabsf(oldv), 0.5f));
+        bool pct = newPct || oldPct;
+        float gain = 0.0f;
+        if (upg_has(label.c_str(), "attack speed") || upg_has(label.c_str(), "attack rate") ||
+            upg_has(label.c_str(), "cooldown")) {
+            // Game shows the bonus percent (e.g. 91% -> 106% = final 1.91x -> 2.06x).
+            gain = pct ? (delta / fmaxf(1.0f, 100.0f + oldv)) : (oldv > 0.01f ? delta / oldv : 0.0f);
+        } else if (upg_has(label.c_str(), "crit chance")) {
+            if (pct) {
+                float cd = get_player_stat_eff(19); // CritDamage multiplier (2.4x etc.)
+                if (cd < 1.05f) cd = 2.0f;
+                float b = 1.0f + (oldv / 100.0f) * (cd - 1.0f);
+                float a = 1.0f + (newv / 100.0f) * (cd - 1.0f);
+                gain = (b > 0.01f) ? (a / b - 1.0f) : (delta / 100.0f);
+            } else {
+                gain = (oldv > 0.01f) ? (delta / oldv) : 0.0f;
+            }
+        } else if (pct) {
+            gain = delta / 100.0f;
+        } else {
+            gain = delta / fmaxf(fabsf(oldv), 0.5f);
+        }
         float w = upg_label_weight(label.c_str());
         total += gain * w;
         lines++;
