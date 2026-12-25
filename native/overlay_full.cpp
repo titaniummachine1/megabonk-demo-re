@@ -2482,7 +2482,9 @@ struct Trainer {
 
         last_smart_free = 0;
         last_smart_boss = 0;
-        bool choose_best = best_comp != 0 && (!special_comp || best_score <= special_score);
+        // Progression specials (portals, stage exits, BossSpawnerFinal, crypts...) must never
+        // beat a real actionable target: they are only kept when Smart E found nothing else.
+        bool choose_best = best_comp != 0;
         if (choose_best) {
             if (cur != best_comp)
                 write_mem((uintptr_t)di_self + Off::DI_CURRENT_INTERACTABLE, &best_comp, 8);
@@ -3788,6 +3790,13 @@ static HRESULT WINAPI hkPresent(IDXGISwapChain* sw, UINT sync, UINT flags) {
     ImGui_ImplWin32_NewFrame();
     ImGui::GetIO().MouseDrawCursor = false;
     ImGui::NewFrame();
+    if (!g_show_menu) {
+        // ImGui backend only gets mouse-move events while the menu windows proc forwards them;
+        // when the overlay menu is hidden, poll the real cursor so item tooltips stay under it.
+        POINT cp;
+        if (GetCursorPos(&cp) && ScreenToClient(g_hwnd, &cp))
+            ImGui::GetIO().MousePos = ImVec2((float)cp.x, (float)cp.y);
+    }
     if (g_show_menu) draw_menu();
     if (g_show_menu && g_trainer.show_spawn_menu) draw_spawn_menu();
     if (!g_show_menu) draw_ui_item_tooltip();
@@ -5413,7 +5422,7 @@ static float upg_label_weight(const char* l) {
     if (upg_has(l, "attack speed") || upg_has(l, "attack rate") || upg_has(l, "cooldown")) return 1.30f;
     if (upg_has(l, "crit")) return 1.15f;
     if (upg_has(l, "damage")) {
-        if (upg_has(l, "elite") || upg_has(l, "boss")) return 0.45f;
+        if (upg_has(l, "elite") || upg_has(l, "boss")) return 0.32f;
         if (upg_has(l, "airborne")) return 0.50f;
         if (upg_has(l, "nearby")) return 0.85f;
         if (upg_has(l, "above 90") || upg_has(l, "full hp") || upg_has(l, "high hp")) return 0.70f;
@@ -5488,7 +5497,9 @@ static float upg_score_card(const char* name, const char* desc, int rarity) {
                 gain = (oldv > 0.01f) ? (delta / oldv) : 0.0f;
             }
         } else if (pct) {
-            gain = delta / 100.0f;
+            // Stat values shown as % (Size 295%->319%, Duration, Area, etc.) are relative values:
+            // use relative growth; 0 -> X uses percentage points.
+            gain = (oldv > 0.01f) ? (delta / oldv) : (delta / 100.0f);
         } else {
             gain = delta / fmaxf(fabsf(oldv), 0.5f);
         }
@@ -5542,13 +5553,69 @@ static void upg_sanitize(char* s) {
     for (char* p = s; *p; p++) if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
 }
 
+// Curated item-choice prior (Moai / obelisk item picks). Items do not scale with rarity grade the
+// same way stat cards do, so score by combat/scaling value + build context, not text magnitude.
+static float item_choice_score(int eItem) {
+    bool god = g_trainer.god_mode;
+    bool spd = g_trainer.speed > 1.05f || g_trainer.stat_movespd_pct > 0.5f;
+    bool pick_cheat = g_trainer.pickup > 0.5f || g_trainer.stat_pickuprange > 0.5f;
+    switch (eItem) {
+        case 49: return 110.0f; // Joe's Dagger (execute + stacking damage)
+        case 26: return 105.0f; // Overpowered Lamp (+1 proc roll per stack)
+        case 43: return 95.0f;  // Cursed Doll (max HP % damage)
+        case 34: return 92.0f;  // Backpack (+1 projectile)
+        case 12: return 90.0f;  // Giant Fork (crit/megacrit)
+        case 41: return 88.0f;  // Anvil (+1 weapon upgrade stat)
+        case 15: return 85.0f;  // Spicy Meatball
+        case 21: return 85.0f;  // Beefy Ring (HP -> damage)
+        case 85: return 84.0f;  // Bob's Light (periodic AoE nuke)
+        case 84: case 87: return 80.0f; // Pot / Wizard's Hat (max levels)
+        case 3:  return 80.0f;  // Big Bonk
+        case 83: return 78.0f;  // Snek (poison stacking/burst)
+        case 54: return god ? 70.0f : 90.0f; // Holy Book
+        case 16: return god ? 55.0f : 88.0f; // Chonkplate
+        case 72: case 73: case 74: case 76: return 72.0f; // proc gloves
+        case 75: return 68.0f;  // Cursed Grabbies (HP penalty irrelevant in god mode)
+        case 17: case 18: case 22: return 70.0f; // Lightning Orb / Ice Cube / Dragonfire
+        case 44: case 47: return 72.0f; // Energy Core / Soul Harvester
+        case 37: return 66.0f;  // Turbo Skates (AS scaling)
+        case 61: case 62: case 20: case 68: case 11: case 46: return 62.0f;
+        case 55: case 40: case 67: case 65: case 6: case 7: case 9: case 13: return 60.0f;
+        case 1:  return 65.0f;  // Beer (damage up, HP penalty irrelevant in god mode)
+        case 66: return god ? 62.0f : 55.0f; // Leeching Crystal
+        case 70: case 35: case 71: case 31: case 58: case 10: case 28: case 29: return 55.0f;
+        case 45: case 32: case 39: case 80: case 53: case 52: return 50.0f;
+        case 33: return pick_cheat ? 10.0f : 45.0f; // Sucky Magnet
+        case 30: case 5: return spd ? 12.0f : 55.0f; // speed items
+        case 27: return 40.0f; // Feathers
+        case 63: return 48.0f; // Credit Card Red
+        case 77: case 24: case 51: case 56: return 45.0f;
+        case 82: return 40.0f; // Old Mask
+        case 78: return 42.0f; // Beacon
+        case 19: return god ? 40.0f : 60.0f; // Demonic Blood
+        case 42: case 59: case 36: case 48: case 57: case 60: return god ? 15.0f : 55.0f;
+        case 4:  return god ? 10.0f : 58.0f; // Slippery Ring
+        case 2:  return god ? 20.0f : 55.0f; // Spiky Shield
+        case 25: return god ? 3.0f : 45.0f;  // Za Warudo
+        case 38: return 25.0f; // Skuleg (difficulty)
+        case 23: return 32.0f; // Golden Glove
+        case 14: return 18.0f; // Golden Sneakers (gold per meter - low priority)
+        case 64: return 30.0f; // Credit Card Green
+        case 86: return 35.0f; // Pumpkin
+        case 69: case 81: return 40.0f; // Cage/Crypt Keys
+        case 50: return 30.0f; // Weeb Headset (legacy)
+        case 79: return 1.0f;  // Golden Ring (no effect)
+        default: return 50.0f;
+    }
+}
+
 static void auto_card_record(uintptr_t button, uintptr_t picker, int display_rarity, int score_rarity,
-                             const char* name, const char* desc, const char* kind) {
+                             const char* name, const char* desc, const char* kind, float forced_score = -1.0f) {
     if (g_auto_pick_picker && g_auto_pick_picker != picker) g_auto_card_count = 0;
     g_auto_pick_picker = picker;
     if (display_rarity < 0) display_rarity = 0;
     if (display_rarity > 5) display_rarity = 5;
-    float score = upg_score_card(name, desc, score_rarity);
+    float score = forced_score >= 0.0f ? forced_score : upg_score_card(name, desc, score_rarity);
     int slot = -1;
     for (int i = 0; i < g_auto_card_count; i++) if (g_auto_cards[i].button == button) { slot = i; break; }
     if (slot < 0) {
@@ -5616,8 +5683,8 @@ static void __fastcall hkUpgradeButtonSetItem(void* self, void* itemData, void* 
     upg_sanitize(desc);
     if (itemRarity < 0) itemRarity = 0;
     if (itemRarity > 5) itemRarity = 5;
-    // EItemRarity 0=Common..4=Corrupted,5=Quest -> grade multiplier via rarity+1 (1.0..2.0)
-    auto_card_record((uintptr_t)self, picker, itemRarity, itemRarity + 1, name, desc, "moai-item");
+    float item_score = (eItem >= 0 && eItem < kMbItemCount) ? item_choice_score(eItem) : -1.0f;
+    auto_card_record((uintptr_t)self, picker, itemRarity, itemRarity + 1, name, desc, "moai-item", item_score);
 }
 
 static void __fastcall hkUpgradePickerUpdate(void* self, void* method) {
